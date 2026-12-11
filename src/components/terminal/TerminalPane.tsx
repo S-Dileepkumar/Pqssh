@@ -304,13 +304,7 @@ export function TerminalPane({
       webgl.onContextLoss(() => webgl.dispose());
       term.loadAddon(webgl);
     } catch {
-      void import('@xterm/addon-canvas')
-        .then(({ CanvasAddon }) => {
-          term.loadAddon(new CanvasAddon());
-        })
-        .catch(() => {
-          // fallback to DOM renderer
-        });
+      // Fall back to xterm.js v6 built-in DOM renderer when WebGL is unavailable
     }
 
     fit.fit();
