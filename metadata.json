@@ -1,0 +1,6 @@
+{
+  "name": "pqssh",
+  "description": "Post-quantum secure SSH daemon, CLI, WebSocket internet tunnel gateway, and real-time security dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

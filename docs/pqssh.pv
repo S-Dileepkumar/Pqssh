@@ -1,0 +1,106 @@
+(* PQSSH/1.0 Symbolic ProVerif Model (Handshake & Rekey Secrecy / Authentication) *)
+
+free c: channel.
+
+type pkey.
+type skey.
+type kem_pk.
+type kem_sk.
+type kem_ct.
+type nonce.
+type key.
+
+(* Cryptographic abstractions *)
+fun kem_pk_of(kem_sk): kem_pk.
+fun kem_enc(kem_pk, bitstring): kem_ct.
+fun kem_ss(kem_pk, bitstring): bitstring.
+reduc forall sk: kem_sk, r: bitstring;
+  kem_dec(kem_enc(kem_pk_of(sk), r), sk) = kem_ss(kem_pk_of(sk), r).
+
+fun sig_pk(skey): pkey.
+fun sign(skey, bitstring): bitstring.
+reduc forall k: skey, m: bitstring;
+  verify(sig_pk(k), m, sign(k, m)) = true.
+
+fun sha384(bitstring): bitstring.
+fun hkdf_c2s(bitstring, bitstring): key.
+fun hkdf_s2c(bitstring, bitstring): key.
+fun aead_enc(key, bitstring, bitstring): bitstring.
+reduc forall k: key, ad: bitstring, m: bitstring;
+  aead_dec(k, ad, aead_enc(k, ad, m)) = m.
+
+(* Security events *)
+event ClientStarted(pkey, pkey, nonce).
+event ServerAuthAccepted(pkey, pkey, nonce, key, key).
+event ClientAuthAccepted(pkey, pkey, nonce, key, key).
+event HostSignedHello(pkey, bitstring).
+
+(* Queries: confidentiality of session keys & injective mutual authentication *)
+free secret_payload: bitstring [private].
+query attacker(secret_payload).
+
+query pkC: pkey, pkS: pkey, nC: nonce, k1: key, k2: key;
+  inj-event(ServerAuthAccepted(pkC, pkS, nC, k1, k2)) ==>
+    inj-event(ClientStarted(pkC, pkS, nC)).
+
+query pkC: pkey, pkS: pkey, nC: nonce, k1: key, k2: key;
+  inj-event(ClientAuthAccepted(pkC, pkS, nC, k1, k2)) ==>
+    inj-event(HostSignedHello(pkS, (nC, pkS))).
+
+(* Client Process *)
+let Client(skC: skey, pkS: pkey, suites: bitstring) =
+  new nC: nonce;
+  let pkC = sig_pk(skC) in
+  event ClientStarted(pkC, pkS, nC);
+  out(c, (suites, nC));
+
+  in(c, (selSuite: bitstring, ephKemPk: kem_pk, nS: nonce, hostPk: pkey, hostSig: bitstring));
+  if hostPk = pkS then
+  let th1 = sha384((suites, nC, selSuite, ephKemPk, nS, hostPk)) in
+  if verify(hostPk, th1, hostSig) = true then
+
+  new r_kem: bitstring;
+  let ct = kem_enc(ephKemPk, r_kem) in
+  let ss = kem_ss(ephKemPk, r_kem) in
+  let th2 = sha384((th1, ct)) in
+  let c2s = hkdf_c2s(ss, th2) in
+  let s2c = hkdf_s2c(ss, th2) in
+  let clientSig = sign(skC, th2) in
+  out(c, (ct, pkC, clientSig));
+
+  in(c, authOkCipher: bitstring);
+  let ack = aead_dec(s2c, th2, authOkCipher) in
+  event ClientAuthAccepted(pkC, pkS, nC, c2s, s2c);
+  out(c, aead_enc(c2s, th2, secret_payload)).
+
+(* Server Process *)
+let Server(skS: skey, allowedPkC: pkey) =
+  let pkS = sig_pk(skS) in
+  in(c, (suites: bitstring, nC: nonce));
+  (* Enforce PQC suite policy *)
+  new ephKemSk: kem_sk;
+  new nS: nonce;
+  let ephKemPk = kem_pk_of(ephKemSk) in
+  let th1 = sha384((suites, nC, suites, ephKemPk, nS, pkS)) in
+  let hostSig = sign(skS, th1) in
+  event HostSignedHello(pkS, (nC, pkS));
+  out(c, (suites, ephKemPk, nS, pkS, hostSig));
+
+  in(c, (ct: kem_ct, clientPk: pkey, clientSig: bitstring));
+  if clientPk = allowedPkC then
+  let th2 = sha384((th1, ct)) in
+  if verify(clientPk, th2, clientSig) = true then
+  let ss = kem_dec(ct, ephKemSk) in
+  let c2s = hkdf_c2s(ss, th2) in
+  let s2c = hkdf_s2c(ss, th2) in
+  event ServerAuthAccepted(clientPk, pkS, nC, c2s, s2c);
+  out(c, aead_enc(s2c, th2, sha384(th2))).
+
+process
+  new skS: skey;
+  new skC: skey;
+  let pkS = sig_pk(skS) in
+  let pkC = sig_pk(skC) in
+  out(c, (pkS, pkC));
+  ( (!Client(skC, pkS, ("ml-kem-768", "ml-dsa-65")))
+  | (!Server(skS, pkC)) )

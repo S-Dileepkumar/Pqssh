@@ -1,0 +1,46 @@
+[Unit]
+Description=pqssh Post-Quantum Secure Shell Daemon and Dashboard
+Documentation=https://github.com/pqssh/pqssh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pqssh
+Group=pqssh
+WorkingDirectory=/opt/pqssh
+Environment=NODE_ENV=production
+Environment=PQSSH_CONFIG=/etc/pqssh/pqssh.toml
+ExecStart=/usr/bin/env tsx /opt/pqssh/server.ts
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+KillSignal=SIGTERM
+
+# Hardening Directives
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/pqssh /etc/pqssh /run/pqssh
+
+# Resource Limits
+LimitNOFILE=65536
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target
