@@ -1,9 +1,11 @@
 import 'dotenv/config';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { verifyPqcCertificate } from './src/core/certs.ts';
 import {
@@ -114,9 +116,116 @@ function clearSessionCookie(req: Request, res: Response): void {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
+const execFileAsync = promisify(execFile);
+const COMPRESSIBLE_CT_RE =
+  /^(text\/|application\/(json|javascript|xml|x-shellscript|x-asciicast)|image\/svg\+xml)/i;
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
+  app.use((req, res, next) => {
+    if (req.method === 'HEAD') return next();
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(acceptEnc)) return next();
+
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+    let gzipStream: zlib.Gzip | null = null;
+    let decided = false;
+    let passThrough = false;
+
+    res.write = ((chunk: unknown, encoding?: unknown, cb?: unknown) => {
+      if (!decided) {
+        decided = true;
+        const ct = String(res.getHeader('Content-Type') || '');
+        const clHeader = res.getHeader('Content-Length');
+        const knownLen = clHeader !== undefined ? Number(clHeader) : NaN;
+        if (
+          res.statusCode === 204 ||
+          res.statusCode === 304 ||
+          res.getHeader('Content-Encoding') ||
+          !COMPRESSIBLE_CT_RE.test(ct) ||
+          (Number.isFinite(knownLen) && knownLen < 1024)
+        ) {
+          passThrough = true;
+        } else {
+          res.removeHeader('Content-Length');
+          res.setHeader('Content-Encoding', 'gzip');
+          const vary = String(res.getHeader('Vary') || '');
+          if (!/\baccept-encoding\b/i.test(vary)) {
+            res.setHeader('Vary', vary ? `${vary}, Accept-Encoding` : 'Accept-Encoding');
+          }
+          gzipStream = zlib.createGzip({ level: 6 });
+          gzipStream.on('data', (d) => origWrite(d));
+          gzipStream.on('end', () => origEnd());
+        }
+      }
+      if (passThrough || !gzipStream) {
+        return origWrite(chunk as never, encoding as never, cb as never);
+      }
+      return gzipStream.write(chunk as never, encoding as never, cb as never);
+    }) as typeof res.write;
+
+    res.end = ((chunk?: unknown, encoding?: unknown, cb?: unknown) => {
+      if (typeof chunk === 'function') {
+        cb = chunk;
+        chunk = undefined;
+        encoding = undefined;
+      } else if (typeof encoding === 'function') {
+        cb = encoding;
+        encoding = undefined;
+      }
+
+      if (gzipStream) {
+        if (chunk !== undefined) {
+          gzipStream.end(chunk as never, encoding as never, cb as never);
+        } else {
+          gzipStream.end(cb as never);
+        }
+        return res;
+      }
+
+      if (!decided) {
+        decided = true;
+        const buf =
+          chunk === undefined
+            ? null
+            : Buffer.isBuffer(chunk)
+              ? chunk
+              : Buffer.from(String(chunk), (encoding as BufferEncoding) || 'utf8');
+        const ct = String(res.getHeader('Content-Type') || '');
+        if (
+          buf &&
+          buf.length >= 1024 &&
+          res.statusCode !== 204 &&
+          res.statusCode !== 304 &&
+          !res.getHeader('Content-Encoding') &&
+          COMPRESSIBLE_CT_RE.test(ct)
+        ) {
+          res.removeHeader('Content-Length');
+          res.setHeader('Content-Encoding', 'gzip');
+          const vary = String(res.getHeader('Vary') || '');
+          if (!/\baccept-encoding\b/i.test(vary)) {
+            res.setHeader('Vary', vary ? `${vary}, Accept-Encoding` : 'Accept-Encoding');
+          }
+          zlib.gzip(buf, { level: 6 }, (err, compressed) => {
+            if (res.writableEnded) return;
+            if (err) {
+              origEnd(buf, typeof cb === 'function' ? (cb as () => void) : undefined);
+              return;
+            }
+            res.setHeader('Content-Length', String(compressed.length));
+            origEnd(compressed, typeof cb === 'function' ? (cb as () => void) : undefined);
+          });
+          return res;
+        }
+      }
+
+      return origEnd(chunk as never, encoding as never, cb as never);
+    }) as typeof res.end;
+
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -249,28 +358,6 @@ async function startServer() {
     'LICENSE',
   ];
 
-  const getInstallerScriptContent = (req: Request): string => {
-    const scriptPath = path.resolve('scripts/install-linux.sh');
-    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-      .split(',')[0]
-      .trim();
-    const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : '';
-    const proto =
-      req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-    const baseUrl = safeHost ? `${proto}://${safeHost}` : '';
-    return fs.readFileSync(scriptPath, 'utf8').replace('__PQSSH_BASE_URL__', baseUrl);
-  };
-
-  const buildLinuxBundleBuffer = (): Buffer => {
-    const candidateFiles = LINUX_BUNDLE_PATHS.filter((rel) =>
-      fs.existsSync(path.resolve(rel))
-    );
-    return execFileSync('tar', ['-czf', '-', ...candidateFiles], {
-      cwd: process.cwd(),
-      maxBuffer: 25 * 1024 * 1024,
-    });
-  };
-
   const signDownloadBytes = (buf: Buffer) => {
     const hostKey = daemon.getHostKey('ml-dsa-65');
     const sha384 = sha384Hex(buf);
@@ -283,6 +370,60 @@ async function startServer() {
       signerPubKeyB64: toB64(hostKey.publicKey),
       signatureB64: toB64(sig),
     };
+  };
+
+  let cachedBundle:
+    | {
+        tarBuf: Buffer;
+        tarSig: ReturnType<typeof signDownloadBytes>;
+        expiresAt: number;
+      }
+    | null = null;
+  let inflightBundle: Promise<{
+    tarBuf: Buffer;
+    tarSig: ReturnType<typeof signDownloadBytes>;
+  }> | null = null;
+
+  const getInstallerScriptContent = async (req: Request): Promise<string> => {
+    const scriptPath = path.resolve('scripts/install-linux.sh');
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim();
+    const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : '';
+    const proto =
+      req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+    const baseUrl = safeHost ? `${proto}://${safeHost}` : '';
+    const raw = await fs.promises.readFile(scriptPath, 'utf8');
+    return raw.replace('__PQSSH_BASE_URL__', baseUrl);
+  };
+
+  const getLinuxBundle = async (): Promise<{
+    tarBuf: Buffer;
+    tarSig: ReturnType<typeof signDownloadBytes>;
+  }> => {
+    const now = Date.now();
+    if (cachedBundle && cachedBundle.expiresAt > now) {
+      return { tarBuf: cachedBundle.tarBuf, tarSig: cachedBundle.tarSig };
+    }
+    if (!inflightBundle) {
+      inflightBundle = (async () => {
+        const candidateFiles = LINUX_BUNDLE_PATHS.filter((rel) =>
+          fs.existsSync(path.resolve(rel))
+        );
+        const { stdout } = await execFileAsync('tar', ['-czf', '-', ...candidateFiles], {
+          cwd: process.cwd(),
+          encoding: 'buffer',
+          maxBuffer: 25 * 1024 * 1024,
+        });
+        const tarBuf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+        const tarSig = signDownloadBytes(tarBuf);
+        cachedBundle = { tarBuf, tarSig, expiresAt: Date.now() + 60_000 };
+        return { tarBuf, tarSig };
+      })().finally(() => {
+        inflightBundle = null;
+      });
+    }
+    return inflightBundle;
   };
 
   // ---- Prometheus Metrics (L-4) ----
@@ -322,12 +463,15 @@ async function startServer() {
   });
 
   // ---- Linux Installer & Signed Distribution Downloads ----
-  app.get('/downloads/manifest.json', (req, res) => {
+  app.get('/downloads/manifest.json', async (req, res) => {
     try {
       const hostKey = daemon.getHostKey('ml-dsa-65');
-      const installBuf = Buffer.from(getInstallerScriptContent(req), 'utf8');
-      const tarBuf = buildLinuxBundleBuffer();
-      const agentBuf = fs.readFileSync(path.resolve('agent/pqssh_mobile_agent.py'));
+      const [installText, bundle, agentBuf] = await Promise.all([
+        getInstallerScriptContent(req),
+        getLinuxBundle(),
+        fs.promises.readFile(path.resolve('agent/pqssh_mobile_agent.py')),
+      ]);
+      const installBuf = Buffer.from(installText, 'utf8');
       res.json({
         generatedAt: new Date().toISOString(),
         sigAlgorithm: 'ml-dsa-65',
@@ -335,7 +479,7 @@ async function startServer() {
         signerPubKeyB64: toB64(hostKey.publicKey),
         artifacts: {
           'pqssh-install.sh': signDownloadBytes(installBuf),
-          'pqssh-linux.tar.gz': signDownloadBytes(tarBuf),
+          'pqssh-linux.tar.gz': bundle.tarSig,
           'pqssh-mobile-agent.py': signDownloadBytes(agentBuf),
         },
       });
@@ -346,55 +490,56 @@ async function startServer() {
     }
   });
 
-  app.get('/downloads/:artifact.sig', (req, res) => {
-    const artifact = String(req.params.artifact);
-    let buf: Buffer | null = null;
-    if (artifact === 'pqssh-install.sh' && fs.existsSync(path.resolve('scripts/install-linux.sh'))) {
-      buf = Buffer.from(getInstallerScriptContent(req), 'utf8');
-    } else if (artifact === 'pqssh-linux.tar.gz') {
-      buf = buildLinuxBundleBuffer();
-    } else if (
-      artifact === 'pqssh-mobile-agent.py' &&
-      fs.existsSync(path.resolve('agent/pqssh_mobile_agent.py'))
-    ) {
-      buf = fs.readFileSync(path.resolve('agent/pqssh_mobile_agent.py'));
-    }
-    if (!buf) {
+  app.get('/downloads/:artifact.sig', async (req, res) => {
+    try {
+      const artifact = String(req.params.artifact);
+      if (artifact === 'pqssh-install.sh' && fs.existsSync(path.resolve('scripts/install-linux.sh'))) {
+        const buf = Buffer.from(await getInstallerScriptContent(req), 'utf8');
+        res.json({ artifact, ...signDownloadBytes(buf) });
+        return;
+      }
+      if (artifact === 'pqssh-linux.tar.gz') {
+        const bundle = await getLinuxBundle();
+        res.json({ artifact, ...bundle.tarSig });
+        return;
+      }
+      if (
+        artifact === 'pqssh-mobile-agent.py' &&
+        fs.existsSync(path.resolve('agent/pqssh_mobile_agent.py'))
+      ) {
+        const buf = await fs.promises.readFile(path.resolve('agent/pqssh_mobile_agent.py'));
+        res.json({ artifact, ...signDownloadBytes(buf) });
+        return;
+      }
       res.status(404).json({ error: 'Unknown downloadable artifact' });
-      return;
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to sign artifact',
+      });
     }
-    res.json({ artifact, ...signDownloadBytes(buf) });
   });
 
-  app.get('/downloads/pqssh-install.sh', (req, res) => {
+  app.get('/downloads/pqssh-install.sh', async (req, res) => {
     const scriptPath = path.resolve('scripts/install-linux.sh');
     if (!fs.existsSync(scriptPath)) {
       res.status(404).send('Installer script not found');
       return;
     }
-    const scriptContent = getInstallerScriptContent(req);
+    const scriptContent = await getInstallerScriptContent(req);
     res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="pqssh-install.sh"');
     res.send(scriptContent);
   });
 
-  app.get('/downloads/pqssh-linux.tar.gz', (_req, res) => {
-    const candidateFiles = LINUX_BUNDLE_PATHS.filter((rel) => fs.existsSync(path.resolve(rel)));
-
-    execFile(
-      'tar',
-      ['-czf', '-', ...candidateFiles],
-      { cwd: process.cwd(), encoding: 'buffer', maxBuffer: 25 * 1024 * 1024 },
-      (err, stdout) => {
-        if (err) {
-          res.status(500).json({ error: 'Failed to package Linux distribution archive' });
-          return;
-        }
-        res.setHeader('Content-Type', 'application/gzip');
-        res.setHeader('Content-Disposition', 'attachment; filename="pqssh-linux.tar.gz"');
-        res.send(stdout);
-      }
-    );
+  app.get('/downloads/pqssh-linux.tar.gz', async (_req, res) => {
+    try {
+      const { tarBuf } = await getLinuxBundle();
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', 'attachment; filename="pqssh-linux.tar.gz"');
+      res.send(tarBuf);
+    } catch {
+      res.status(500).json({ error: 'Failed to package Linux distribution archive' });
+    }
   });
 
   app.get('/downloads/pqssh-mobile-agent.py', (_req, res) => {
@@ -531,6 +676,30 @@ async function startServer() {
       const a = Buffer.from(password, 'utf8');
       const b = Buffer.from(envAdminPass, 'utf8');
       valid = a.length === b.length && crypto.timingSafeEqual(a, b);
+      if (valid) {
+        const dbUser = daemon.store.getUserByUsername(username);
+        totpEnabled = Boolean(dbUser?.totp_enabled);
+        if (totpEnabled) {
+          if (!totpCode) {
+            res.status(401).json({ error: 'TOTP code required', totpRequired: true });
+            return;
+          }
+          if (!dbUser?.totp_secret || !verifyTotpCode(dbUser.totp_secret, totpCode)) {
+            recordLoginFailure(userBucketKey);
+            recordLoginFailure(ipBucketKey);
+            daemon.store.appendAudit({
+              eventType: 'dashboard_login_failed',
+              severity: 'warning',
+              username,
+              peer: clientIp,
+              details: { reason: 'invalid_totp' },
+              logStdout: daemon.config.audit.log_to_stdout_json,
+            });
+            res.status(401).json({ error: 'Invalid 2FA verification code', totpRequired: true });
+            return;
+          }
+        }
+      }
     } else {
       const user = daemon.store.getUserByUsername(username);
       if (user) {
@@ -603,9 +772,18 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/auth/totp/enroll', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/auth/totp/enroll', requireAuth, async (req: AuthenticatedRequest, res) => {
     const username = req.user!.username;
-    const user = daemon.store.getUserByUsername(username);
+    let user = daemon.store.getUserByUsername(username);
+    if (!user) {
+      const envAdminPass = process.env.PQSSH_ADMIN_PASSWORD?.trim();
+      const envAdminUser = process.env.PQSSH_ADMIN_USER?.trim() || 'admin';
+      if (envAdminPass && username === envAdminUser) {
+        const hash = await hashPasswordArgon2id(envAdminPass);
+        daemon.store.createAdminUser(username, hash);
+        user = daemon.store.getUserByUsername(username);
+      }
+    }
     if (!user) {
       res.status(400).json({ error: 'TOTP enrollment requires a persistent database user' });
       return;
@@ -1153,8 +1331,15 @@ async function startServer() {
     res.json({ config: saved });
   });
 
-  app.get('/api/benchmarks', requireAuth, (_req, res) => {
-    res.json({ benchmarks: runHandshakeBenchmarks() });
+  let cachedBenchmarks: ReturnType<typeof runHandshakeBenchmarks> | null = null;
+  app.get('/api/benchmarks', requireAuth, (req, res) => {
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    if (!cachedBenchmarks || forceRefresh) {
+      cachedBenchmarks = runHandshakeBenchmarks();
+      res.json({ benchmarks: cachedBenchmarks, cached: false });
+      return;
+    }
+    res.json({ benchmarks: cachedBenchmarks, cached: true });
   });
 
   app.get('/api/compliance', requireAuth, (_req, res) => {
@@ -1739,8 +1924,19 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve('dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

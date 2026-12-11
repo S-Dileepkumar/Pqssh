@@ -68,6 +68,20 @@ async function promptPassphrase(promptText: string): Promise<string> {
 
 async function main() {
   const [, , subcommand, ...rest] = process.argv;
+  if (subcommand === '--version' || subcommand === '-v' || subcommand === 'version') {
+    let ver = '1.0.0';
+    try {
+      const pkg = JSON.parse(
+        fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+      ) as { version?: string };
+      if (pkg.version) ver = pkg.version;
+    } catch {
+      // fallback
+    }
+    console.log(`pqssh v${ver} (Node ${process.version}, FIPS 203 ML-KEM-768 / FIPS 204 ML-DSA-65 / FIPS 205 SLH-DSA)`);
+    process.exit(0);
+  }
+
   const { flags, positional } = parseArgs(rest);
   const configPath =
     typeof flags.config === 'string' ? path.resolve(flags.config) : resolveConfigPath();
@@ -110,6 +124,7 @@ Common Commands:
     status   | config [show | set <section.key> <value>]
     audit    verify [--json]
     selftest [--json] | benchmark
+    --version
 
 Tip: Run "pqssh selftest" first to verify post-quantum cryptography on this device.
 `);
@@ -216,7 +231,7 @@ Tip: Run "pqssh selftest" first to verify post-quantum cryptography on this devi
   }
 
   if (subcommand === 'keygen') {
-    const typeFlag = String(flags.type ?? 'all');
+    const typeFlag = String(flags.type ?? flags.alg ?? 'all');
     const owner = String(flags.owner ?? process.env.USER ?? 'operator');
     const label = String(flags.label ?? `${owner}-pqc`);
     const passphrase =
@@ -332,9 +347,15 @@ Tip: Run "pqssh selftest" first to verify post-quantum cryptography on this devi
       userSec = kp.secretKey;
     }
 
+    const peerOverride =
+      typeof flags['peer-id'] === 'string'
+        ? flags['peer-id']
+        : typeof flags.peer === 'string'
+          ? flags.peer
+          : undefined;
     const hostPinTarget =
       transportMode === 'relay'
-        ? `relay://${String(flags['peer-id'] ?? hostPart)}`
+        ? `relay://${String(peerOverride ?? hostPart)}`
         : transportMode === 'ws'
           ? String(flags.url ?? `ws://${hostPart}:${flags.port ? Number(flags.port) : 3000}/pqssh`)
           : `${hostPart}:${flags.port ? Number(flags.port) : config.daemon.ssh_port}`;
@@ -355,7 +376,7 @@ Tip: Run "pqssh selftest" first to verify post-quantum cryptography on this devi
       port: flags.port ? Number(flags.port) : config.daemon.ssh_port,
       wsUrl: typeof flags.url === 'string' ? flags.url : undefined,
       relayUrl: typeof flags['relay-url'] === 'string' ? flags['relay-url'] : undefined,
-      targetPeerId: typeof flags['peer-id'] === 'string' ? flags['peer-id'] : undefined,
+      targetPeerId: peerOverride,
       relayToken: typeof flags['relay-token'] === 'string' ? flags['relay-token'] : undefined,
       expectedHostFingerprint,
       strictHostKeyChecking: Boolean(flags['strict-host-key']),
@@ -558,7 +579,7 @@ Tip: Run "pqssh selftest" first to verify post-quantum cryptography on this devi
     const roomId = typeof flags.id === 'string' ? flags.id : 'main';
     const allowObserverInput = !Boolean(flags['read-only']);
     const hostDsa = daemon.getHostKey('ml-dsa-65');
-    const peerId = String(flags['peer-id'] ?? os.hostname());
+    const peerId = String(flags['peer-id'] ?? flags.peer ?? os.hostname());
 
     if (typeof flags.relay === 'string') {
       const relayToken = typeof flags['relay-token'] === 'string' ? flags['relay-token'] : undefined;
@@ -686,7 +707,7 @@ Tip: Run "pqssh selftest" first to verify post-quantum cryptography on this devi
     console.log(`  Host ML-DSA-65 Fingerprint: ${hostDsa.fingerprint}`);
 
     if (typeof flags.relay === 'string') {
-      const peerId = String(flags['peer-id'] ?? os.hostname());
+      const peerId = String(flags['peer-id'] ?? flags.peer ?? os.hostname());
       const relayToken = typeof flags['relay-token'] === 'string' ? flags['relay-token'] : undefined;
       await daemon.registerWithRelay(flags.relay, peerId, relayToken);
       console.log(`  Registered outbound on blind relay ${flags.relay} as peer '${peerId}' (PQC-signed, zero port-forwarding)`);

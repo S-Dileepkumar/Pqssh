@@ -1,18 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { Gauge, Play } from 'lucide-react';
 import { api, type BenchmarkEntry } from '../../lib/api.ts';
-import { Badge, Button, Skeleton } from '../ui/index.tsx';
+import { Badge, Button, ErrorBanner, Skeleton } from '../ui/index.tsx';
 
 export function BenchmarksPanel() {
   const [benchmarks, setBenchmarks] = useState<BenchmarkEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
 
-  const loadBench = async () => {
+  const loadBench = async (refresh = false) => {
     setRunning(true);
+    setError('');
     try {
-      const res = await api.getBenchmarks();
+      const res = await api.getBenchmarks(refresh);
       setBenchmarks(res.benchmarks);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to run cryptographic benchmarks');
     } finally {
       setRunning(false);
       setLoading(false);
@@ -20,7 +24,7 @@ export function BenchmarksPanel() {
   };
 
   useEffect(() => {
-    void loadBench();
+    void loadBench(false);
   }, []);
 
   return (
@@ -41,13 +45,23 @@ export function BenchmarksPanel() {
         <Button
           size="sm"
           variant="secondary"
-          onClick={() => void loadBench()}
+          onClick={() => void loadBench(true)}
           loading={running}
         >
           <Play className="w-3.5 h-3.5" />
           <span>{running ? 'Measuring…' : 'Re-run Benchmarks'}</span>
         </Button>
       </div>
+
+      {error && (
+        <ErrorBanner
+          title="Benchmark measurement failed"
+          reason={error}
+          fixLabel="Retry"
+          onFix={() => void loadBench(true)}
+          onDismiss={() => setError('')}
+        />
+      )}
 
       {loading ? (
         <div className="space-y-2">

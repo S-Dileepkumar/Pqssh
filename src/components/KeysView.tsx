@@ -42,6 +42,15 @@ import {
 
 type KeySection = 'mine' | 'allowed' | 'hosts' | 'passes';
 
+function parsePrincipals(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.join(', ') : String(parsed ?? '');
+  } catch {
+    return raw;
+  }
+}
+
 export function KeysView() {
   const { refreshKnownHosts, pushToast } = usePqssh();
 
@@ -114,6 +123,8 @@ export function KeysView() {
       setKnownHosts(hostsRes.knownHosts);
       setCerts(certsRes.certs);
       setCaFingerprint(certsRes.caFingerprint);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load keys and access policy');
     } finally {
       setLoading(false);
     }
@@ -700,7 +711,7 @@ export function KeysView() {
                         <tr key={c.serial} className="hover:bg-surface-muted/40">
                           <td className="py-3 px-4 font-mono text-ink">{c.serial}</td>
                           <td className="py-3 px-4 font-mono text-ink-secondary">
-                            {JSON.parse(c.principals_json).join(', ')}
+                            {parsePrincipals(c.principals_json)}
                           </td>
                           <td className="py-3 px-4 font-mono text-ink-secondary">
                             {c.subject_algorithm}

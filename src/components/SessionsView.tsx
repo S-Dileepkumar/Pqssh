@@ -44,6 +44,7 @@ export function SessionsView() {
     openDeviceTab,
     openConnectDialog,
     devices,
+    pushToast,
   } = usePqssh();
 
   const [filterState, setFilterState] = useState<'all' | 'active' | 'closed' | 'terminated'>('all');
@@ -81,6 +82,10 @@ export function SessionsView() {
       if (selectedSession?.id === confirmKillId) {
         setSelectedSession(null);
       }
+      setConfirmKillId(null);
+      pushToast('info', 'Session disconnected.');
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : 'Failed to disconnect session');
       setConfirmKillId(null);
     } finally {
       setKilling(false);

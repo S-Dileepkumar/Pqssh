@@ -277,7 +277,10 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ config }),
     }),
-  getBenchmarks: () => apiFetch<{ benchmarks: BenchmarkEntry[] }>('/api/benchmarks'),
+  getBenchmarks: (refresh = false) =>
+    apiFetch<{ benchmarks: BenchmarkEntry[]; cached?: boolean }>(
+      refresh ? '/api/benchmarks?refresh=1' : '/api/benchmarks'
+    ),
   getCompliance: () => apiFetch<ComplianceResponse>('/api/compliance'),
   runSelfTest: () =>
     apiFetch<{ report: SelfTestReportResponse }>('/api/diagnostics/selftest', {

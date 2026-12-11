@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -77,6 +77,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const notifBtnRef = useRef<HTMLButtonElement>(null);
   const userBtnRef = useRef<HTMLButtonElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!userMenuOpen && !mobileMoreOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (
+        userMenuOpen &&
+        userMenuRef.current &&
+        !userMenuRef.current.contains(t) &&
+        !userBtnRef.current?.contains(t)
+      ) {
+        setUserMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setUserMenuOpen(false);
+        setMobileMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [userMenuOpen, mobileMoreOpen]);
 
   const expanded = prefs.railPinned || railHovered;
   const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -222,6 +250,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             {userMenuOpen && (
               <div
+                ref={userMenuRef}
                 className="fixed bottom-14 left-16 md:left-20 z-60 w-64 bg-surface-elevated border border-border-strong rounded-xl shadow-lg p-3.5 space-y-3"
                 role="menu"
               >

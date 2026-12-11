@@ -58,12 +58,18 @@ export function StatusBar({
   };
 
   const handleVerifyDowngrade = async () => {
-    const res = await api.testClassicalRejection();
-    setDowngradeText(
-      res.rejected
-        ? `Confirmed: classical-only handshake rejected (${res.reason})`
-        : 'Warning: classical fallback accepted'
-    );
+    try {
+      const res = await api.testClassicalRejection();
+      setDowngradeText(
+        res.rejected
+          ? `Confirmed: classical-only handshake rejected (${res.reason})`
+          : 'Warning: classical fallback accepted'
+      );
+    } catch (err) {
+      setDowngradeText(
+        err instanceof Error ? err.message : 'Unable to run classical-rejection check'
+      );
+    }
   };
 
   const copyFp = async (fp: string) => {

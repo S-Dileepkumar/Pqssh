@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import '@xterm/xterm/css/xterm.css';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { CanvasAddon } from '@xterm/addon-canvas';
 import { WebglAddon } from '@xterm/addon-webgl';
 import {
   ArrowDown,
@@ -154,6 +154,8 @@ export function TerminalPane({
   const lastSharedOutKeyRef = useRef<number>(0);
   const paneRef = useRef(pane);
   paneRef.current = pane;
+  const copyOnSelectRef = useRef(prefs.copyOnSelect);
+  copyOnSelectRef.current = prefs.copyOnSelect;
   const onDimensionsRef = useRef(onDimensions);
   onDimensionsRef.current = onDimensions;
   const lastDimsRef = useRef<{ cols: number; rows: number } | null>(null);
@@ -302,11 +304,13 @@ export function TerminalPane({
       webgl.onContextLoss(() => webgl.dispose());
       term.loadAddon(webgl);
     } catch {
-      try {
-        term.loadAddon(new CanvasAddon());
-      } catch {
-        // fallback to DOM renderer
-      }
+      void import('@xterm/addon-canvas')
+        .then(({ CanvasAddon }) => {
+          term.loadAddon(new CanvasAddon());
+        })
+        .catch(() => {
+          // fallback to DOM renderer
+        });
     }
 
     fit.fit();
@@ -318,7 +322,7 @@ export function TerminalPane({
     term.writeln('\x1b[90mpqssh quantum-safe web terminal ready.\x1b[0m');
 
     const selDispose = term.onSelectionChange(() => {
-      if (!prefs.copyOnSelect) return;
+      if (!copyOnSelectRef.current) return;
       const selected = term.getSelection();
       if (selected) {
         navigator.clipboard?.writeText(selected).catch(() => undefined);
@@ -525,9 +529,12 @@ export function TerminalPane({
     if (pane.hostFingerprint) {
       term.writeln(`\x1b[90m[host-id]\x1b[0m   ${pane.hostFingerprint.slice(0, 44)}…`);
     }
+    if (pane.initialScrollback) {
+      term.write(pane.initialScrollback.replace(/\r?\n/g, '\r\n'));
+    }
     term.writeln('\x1b[90mType a command (e.g. pqssh-info, whoami, uname -a) or pick a quick action below.\x1b[0m');
     writePrompt(term);
-  }, [pane.status, pane.sessionId, pane.sharedRoomId, pane.paneId, pane.deviceName, pane.handshakeMs, pane.suite, pane.hostFingerprint, writePrompt]);
+  }, [pane.status, pane.sessionId, pane.sharedRoomId, pane.paneId, pane.deviceName, pane.handshakeMs, pane.suite, pane.hostFingerprint, pane.initialScrollback, writePrompt]);
 
   // Stream live shared room output & updates into terminal
   useEffect(() => {

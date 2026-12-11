@@ -71,10 +71,15 @@ export function SettingsView() {
   };
 
   useEffect(() => {
-    api.getPolicy().then((res) => {
-      setConfig(res.config);
-      setConfigPath(res.configPath);
-    });
+    api
+      .getPolicy()
+      .then((res) => {
+        setConfig(res.config);
+        setConfigPath(res.configPath);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to load policy settings');
+      });
     void loadCompliance();
   }, []);
 
@@ -142,8 +147,14 @@ export function SettingsView() {
 
   const handleStartTotp = async () => {
     setError('');
-    const res = await api.enrollTotp();
-    setTotpSetup(res);
+    try {
+      const res = await api.enrollTotp();
+      setTotpSetup(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not start 2FA enrollment';
+      setError(msg);
+      pushToast('err', msg);
+    }
   };
 
   const handleConfirmTotp = async (e: React.FormEvent) => {
@@ -161,9 +172,16 @@ export function SettingsView() {
   };
 
   const handleDisableTotp = async () => {
-    await api.disableTotp();
-    await refreshAuth();
-    pushToast('info', 'Two-factor authentication turned off.');
+    setError('');
+    try {
+      await api.disableTotp();
+      await refreshAuth();
+      pushToast('info', 'Two-factor authentication turned off.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not disable 2FA';
+      setError(msg);
+      pushToast('err', msg);
+    }
   };
 
   const navItems: {

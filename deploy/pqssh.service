@@ -11,7 +11,8 @@ Group=pqssh
 WorkingDirectory=/opt/pqssh
 Environment=NODE_ENV=production
 Environment=PQSSH_CONFIG=/etc/pqssh/pqssh.toml
-ExecStart=/usr/bin/env tsx /opt/pqssh/server.ts
+EnvironmentFile=-/etc/pqssh/pqssh.env
+ExecStart=/opt/pqssh/node_modules/.bin/tsx /opt/pqssh/server.ts
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=15s

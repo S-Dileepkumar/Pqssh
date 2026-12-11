@@ -33,8 +33,6 @@ export function DeviceGrid({
     toggleFavoriteDevice,
     renameDevice,
     forgetDevice,
-    startSharingPane,
-    pushToast,
   } = usePqssh();
 
   const [renameTarget, setRenameTarget] = useState<DeviceViewModel | null>(null);
@@ -43,14 +41,7 @@ export function DeviceGrid({
   const [forgetting, setForgetting] = useState(false);
 
   const handleShareDevice = async (dev: DeviceViewModel) => {
-    const tabId = await openDeviceTab({ device: dev });
-    // Connect pane first, then start sharing once user clicks Share or trigger immediately on local daemon
-    if (dev.id === 'local-daemon') {
-      pushToast('info', 'Opened terminal — click Share in the tab strip to invite observers.');
-    } else {
-      void tabId;
-    }
-    void startSharingPane;
+    await openDeviceTab({ device: dev, autoShare: true });
   };
 
   const handleRenameSubmit = (e: React.FormEvent) => {

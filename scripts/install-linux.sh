@@ -2,6 +2,9 @@
 set -euo pipefail
 
 PQSSH_BASE_URL="${PQSSH_BASE_URL:-__PQSSH_BASE_URL__}"
+PQSSH_RELEASE_URL="${PQSSH_RELEASE_URL:-__PQSSH_RELEASE_URL__}"
+PQSSH_RELEASE_ARCHIVE="${PQSSH_RELEASE_ARCHIVE:-__PQSSH_RELEASE_ARCHIVE__}"
+PQSSH_GITHUB_REPO="${PQSSH_GITHUB_REPO:-}"
 MIN_NODE_MAJOR=22
 
 echo "=== pqssh Post-Quantum SSH Linux Installer ==="
@@ -51,12 +54,7 @@ mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$CONFIG_DIR"
 if [[ -n "$LOCAL_ROOT" && -f "${LOCAL_ROOT}/bin/pqssh.ts" && -f "${LOCAL_ROOT}/package.json" ]]; then
   echo "Installing from local source directory: ${LOCAL_ROOT}"
   tar -cf - -C "$LOCAL_ROOT" bin src/core agent config deploy gateway scripts package.json tsconfig.json README.md SECURITY.md THREAT-MODEL.md ARCHITECTURE.md LICENSE 2>/dev/null | tar -xf - -C "$INSTALL_DIR"
-else
-  if [[ -z "$PQSSH_BASE_URL" || "$PQSSH_BASE_URL" == "__PQSSH_BASE_URL__" ]]; then
-    echo "Error: PQSSH_BASE_URL is not set and no local source tree was found." >&2
-    echo "Run: PQSSH_BASE_URL=https://<your-pqssh-host> bash pqssh-install.sh" >&2
-    exit 1
-  fi
+elif [[ -n "$PQSSH_BASE_URL" && "$PQSSH_BASE_URL" != "__PQSSH_BASE_URL__" ]]; then
   if ! command -v curl >/dev/null 2>&1; then
     echo "Error: 'curl' is required to download ${PQSSH_BASE_URL}/downloads/pqssh-linux.tar.gz" >&2
     exit 1
@@ -76,11 +74,51 @@ else
     console.log("Verified bundle SHA-384: " + actual.slice(0, 24) + "... (ML-DSA-65 signer " + manifest.signerFingerprint + ")");
   ' "${TMP_DIR}/manifest.json" "${TMP_DIR}/pqssh-linux.tar.gz"
   tar -xzf "${TMP_DIR}/pqssh-linux.tar.gz" -C "$INSTALL_DIR"
+else
+  if [[ -z "$PQSSH_RELEASE_URL" || "$PQSSH_RELEASE_URL" == "__PQSSH_RELEASE_URL__" ]]; then
+    if [[ -n "$PQSSH_GITHUB_REPO" ]]; then
+      PQSSH_RELEASE_URL="https://github.com/${PQSSH_GITHUB_REPO}/releases/latest/download"
+    else
+      echo "Error: Set PQSSH_BASE_URL (dashboard) or PQSSH_GITHUB_REPO=owner/repo (GitHub Releases) when no local source tree exists." >&2
+      exit 1
+    fi
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "Error: 'curl' is required to download from ${PQSSH_RELEASE_URL}" >&2
+    exit 1
+  fi
+  echo "Fetching release manifest from ${PQSSH_RELEASE_URL%/} ..."
+  curl -fsSL "${PQSSH_RELEASE_URL%/}/manifest.json" -o "${TMP_DIR}/manifest.json"
+  ARCHIVE_NAME="$(node -e '
+    const fs = require("fs");
+    const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const preferred = process.argv[2];
+    if (preferred && preferred !== "__PQSSH_RELEASE_ARCHIVE__" && m.artifacts && m.artifacts[preferred]) {
+      console.log(preferred);
+    } else {
+      const match = Object.keys(m.artifacts || {}).find((k) => k.endsWith("-cli.tar.gz")) || Object.keys(m.artifacts || {}).find((k) => k.endsWith(".tar.gz"));
+      if (!match) process.exit(1);
+      console.log(match);
+    }
+  ' "${TMP_DIR}/manifest.json" "$PQSSH_RELEASE_ARCHIVE")"
+  echo "Downloading ${ARCHIVE_NAME} ..."
+  curl -fsSL "${PQSSH_RELEASE_URL%/}/${ARCHIVE_NAME}" -o "${TMP_DIR}/${ARCHIVE_NAME}"
+  node -e '
+    const fs = require("fs"), crypto = require("crypto");
+    const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const name = process.argv[2];
+    const art = m.artifacts && m.artifacts[name];
+    if (!art || !art.sha384) { console.error("Missing checksum for " + name); process.exit(1); }
+    const actual = crypto.createHash("sha384").update(fs.readFileSync(process.argv[3])).digest("hex");
+    if (actual !== art.sha384) { console.error("SHA-384 mismatch! Expected " + art.sha384 + ", got " + actual); process.exit(1); }
+    console.log("Verified " + name + " SHA-384: " + actual.slice(0, 24) + "...");
+  ' "${TMP_DIR}/manifest.json" "$ARCHIVE_NAME" "${TMP_DIR}/${ARCHIVE_NAME}"
+  tar -xzf "${TMP_DIR}/${ARCHIVE_NAME}" --strip-components=1 -C "$INSTALL_DIR"
 fi
 
-echo "Installing pqssh Node.js dependencies in ${INSTALL_DIR} ..."
+echo "Installing pqssh production dependencies in ${INSTALL_DIR} ..."
 cd "$INSTALL_DIR"
-npm install --no-audit --no-fund >/dev/null
+npm install --omit=dev --no-audit --no-fund >/dev/null
 
 cat > "${BIN_DIR}/pqssh" <<EOF
 #!/usr/bin/env bash
@@ -96,6 +134,7 @@ fi
 
 echo ""
 echo "pqssh installed successfully!"
+echo "  Version:       $("${BIN_DIR}/pqssh" --version 2>/dev/null || echo 'pqssh')"
 echo "  CLI binary:    ${BIN_DIR}/pqssh"
 echo "  Install root:  ${INSTALL_DIR}"
 echo "  Policy config: ${CONFIG_DIR}/pqssh.toml"
@@ -106,6 +145,8 @@ if [[ ":${PATH}:" != *":${BIN_DIR}:"* ]]; then
 fi
 echo ""
 echo "Quick start:"
-echo "  pqssh keygen --alg ml-dsa-65"
-echo "  pqssh connect alice@host --mode relay --peer local-daemon"
+echo "  pqssh selftest"
+echo "  pqssh keygen --type ml-dsa-65"
+echo "  pqssh share --relay wss://<your-dashboard>/pqssh-relay --peer-id $(hostname)"
+echo "  pqssh connect alice@host --mode relay --relay-url wss://<your-dashboard>/pqssh-relay --peer-id local-daemon"
 echo "  pqssh serve"

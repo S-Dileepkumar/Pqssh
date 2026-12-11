@@ -100,6 +100,7 @@ export interface TerminalPaneModel {
   sharedAttachedPipeId?: string | null;
   sharedAllowInput?: boolean;
   sharedRole?: string;
+  initialScrollback?: string;
   observers: SharedTerminalObserverSummary[];
   chatHistory: SharedTerminalChatEvent[];
   pendingApprovals: PendingCommandApproval[];
@@ -269,6 +270,16 @@ function parseRouteFromHash(): RouteId {
   return 'terminal';
 }
 
+function parseJoinFromHash(): { roomId: string; readOnly: boolean } | null {
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf('?');
+  if (qIdx === -1) return null;
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  const roomId = params.get('join')?.trim();
+  if (!roomId) return null;
+  return { roomId, readOnly: params.get('readonly') === '1' };
+}
+
 export function resolvePresetOptions(
   preset: ConnectionPreset,
   explicitMode?: TransportMode
@@ -376,6 +387,7 @@ interface PqsshContextValue {
     obfuscation?: DeviceSavedMeta['obfuscation'];
     joinSharedRoomId?: string;
     tabTitle?: string;
+    autoShare?: boolean;
   }) => Promise<string>;
   closeTab: (tabId: string) => Promise<void>;
   renameTab: (tabId: string, title: string) => void;
@@ -445,6 +457,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const tabsRef = useRef<TerminalTabModel[]>([]);
   tabsRef.current = tabs;
+  const routeRef = useRef<RouteId>(route);
+  routeRef.current = route;
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -673,22 +687,28 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
               msg.event
             ) {
               const apr = (msg.event as { approval?: PendingCommandApproval }).approval;
-              if (apr && apr.status === 'pending') {
-                setNotifications((prev) => {
-                  const id = `apr-${apr.id}`;
-                  if (prev.some((n) => n.id === id)) return prev;
-                  return [
-                    {
-                      id,
-                      kind: 'approval' as const,
-                      title: `Approval needed: ${apr.command}`,
-                      detail: `Requested by ${apr.requestedBy} (${apr.matchedRule})`,
-                      ts: apr.createdAt,
-                      route: 'terminal' as RouteId,
-                    },
-                    ...prev,
-                  ].slice(0, 30);
-                });
+              if (apr) {
+                const id = `apr-${apr.id}`;
+                if (apr.status === 'pending') {
+                  setNotifications((prev) => {
+                    if (prev.some((n) => n.id === id)) return prev;
+                    return [
+                      {
+                        id,
+                        kind: 'approval' as const,
+                        title: `Approval needed: ${apr.command}`,
+                        detail: `Requested by ${apr.requestedBy} (${apr.matchedRule})`,
+                        ts: apr.createdAt,
+                        route: 'terminal' as RouteId,
+                      },
+                      ...prev,
+                    ].slice(0, 30);
+                  });
+                } else {
+                  setNotifications((prev) =>
+                    prev.some((n) => n.id === id) ? prev.filter((n) => n.id !== id) : prev
+                  );
+                }
               }
             }
           }
@@ -701,13 +721,16 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     connectWs();
 
     const ticker = window.setInterval(() => {
-      setSessions((prev) =>
-        prev.map((s) =>
+      if (routeRef.current !== 'sessions') return;
+      setSessions((prev) => {
+        if (!prev.some((s) => s.state === 'active')) return prev;
+        const now = Date.now();
+        return prev.map((s) =>
           s.state === 'active'
-            ? { ...s, duration_ms: Math.max(0, Date.now() - new Date(s.started_at).getTime()) }
+            ? { ...s, duration_ms: Math.max(0, now - new Date(s.started_at).getTime()) }
             : s
-        )
-      );
+        );
+      });
     }, 1000);
 
     const natPoller = window.setInterval(() => {
@@ -896,7 +919,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   );
 
   const connectPaneInternal = useCallback(
-    async (pane: TerminalPaneModel) => {
+    async (pane: TerminalPaneModel): Promise<boolean> => {
       try {
         if (pane.sharedRoomId && !pane.sessionId) {
           // Join an existing shared console directly
@@ -906,13 +929,14 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
             status: 'connected',
             errorText: undefined,
             sharedRoomId: snap.terminal.id,
-            sharedAllowInput: snap.terminal.allowObserverInput,
+            sharedAllowInput: p.sharedAllowInput ?? snap.terminal.allowObserverInput,
+            initialScrollback: snap.terminal.scrollback,
             observers: snap.terminal.observers,
             chatHistory: snap.terminal.chatHistory ?? [],
             pendingApprovals: snap.terminal.pendingApprovals ?? [],
             suite: 'ML-KEM-768 + ML-DSA-65 (Live Shared Console)',
           }));
-          return;
+          return true;
         }
 
         const res = await api.connectPipe({
@@ -948,6 +972,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
 
         void refreshSessions();
         void refreshNatStatus();
+        return true;
       } catch (err) {
         updatePane(pane.paneId, (p) => ({
           ...p,
@@ -957,6 +982,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
               ? err.message
               : 'Could not reach this device. Check that it is online and running pqssh.',
         }));
+        return false;
       }
     },
     [updatePane, refreshSessions, refreshNatStatus]
@@ -975,6 +1001,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       obfuscation?: DeviceSavedMeta['obfuscation'];
       joinSharedRoomId?: string;
       tabTitle?: string;
+      autoShare?: boolean;
     }) => {
       const preset = opts.preset ?? opts.device.preferredPreset ?? 'recommended';
       const resolved = resolvePresetOptions(
@@ -1050,7 +1077,12 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
         },
       });
 
-      void connectPaneInternal(pane);
+      void (async () => {
+        const ok = await connectPaneInternal(pane);
+        if (ok && opts.autoShare) {
+          await startSharingPaneRef.current?.(paneId);
+        }
+      })();
       return tabId;
     },
     [saveDeviceMeta, navigate, updatePrefs, prefs.onboardingCompleted, connectPaneInternal]
@@ -1257,6 +1289,36 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     [updatePane, pushToast]
   );
 
+  const startSharingPaneRef = useRef(startSharingPane);
+  startSharingPaneRef.current = startSharingPane;
+
+  // Handle #terminal?join=<roomId> invite links cleanly after authentication
+  useEffect(() => {
+    if (!authState?.authenticated) return;
+    const joinInfo = parseJoinFromHash();
+    if (!joinInfo) return;
+    window.history.replaceState(null, '', '#terminal');
+    void openDeviceTab({
+      device: {
+        id: 'local-daemon',
+        name: `Shared (${joinInfo.roomId})`,
+        targetPeerId: 'local-daemon',
+        platform: 'linux',
+        preferredPreset: 'recommended',
+        preferredMode: 'ws',
+      },
+      joinSharedRoomId: joinInfo.roomId,
+      tabTitle: `Shared · ${joinInfo.roomId}`,
+    }).then((tabId) => {
+      if (joinInfo.readOnly) {
+        const target = tabsRef.current.find((t) => t.id === tabId);
+        if (target) {
+          updatePane(target.activePaneId, (p) => ({ ...p, sharedAllowInput: false }));
+        }
+      }
+    });
+  }, [authState?.authenticated, openDeviceTab, updatePane]);
+
   const addSnippet = useCallback((label: string, command: string) => {
     if (!label.trim() || !command.trim()) return;
     setSnippets((prev) => {
@@ -1339,67 +1401,124 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     startSharingPane,
   ]);
 
-  const value: PqsshContextValue = {
-    authState,
-    refreshAuth,
-    setAuthenticatedUser,
-    logout,
-    route,
-    navigate,
-    prefs,
-    updatePrefs,
-    resolvedTheme,
-    sessions,
-    sessionsLoading,
-    refreshSessions,
-    terminateSession,
-    natStatus,
-    refreshNatStatus,
-    knownHosts,
-    refreshKnownHosts,
-    devices,
-    saveDeviceMeta,
-    renameDevice,
-    toggleFavoriteDevice,
-    forgetDevice,
-    wsConnected,
-    liveAuditEvents,
-    lastTerminalEvent,
-    notifications,
-    tabs,
-    activeTabId,
-    setActiveTabId,
-    openDeviceTab,
-    closeTab,
-    renameTab,
-    reorderTabs,
-    splitActiveTab,
-    closeSplitPane,
-    setActivePane,
-    updatePane,
-    reconnectPane,
-    rekeyPane,
-    startSharingPane,
-    stopSharingPane,
-    snippets,
-    addSnippet,
-    removeSnippet,
-    toasts,
-    pushToast,
-    dismissToast,
-    commandPaletteOpen,
-    setCommandPaletteOpen,
-    shortcutsOpen,
-    setShortcutsOpen,
-    connectDialogOpen,
-    setConnectDialogOpen,
-    connectPreselectDeviceId,
-    openConnectDialog,
-    addDeviceOpen,
-    setAddDeviceOpen,
-    healthModalOpen,
-    setHealthModalOpen,
-  };
+  const value = useMemo<PqsshContextValue>(
+    () => ({
+      authState,
+      refreshAuth,
+      setAuthenticatedUser,
+      logout,
+      route,
+      navigate,
+      prefs,
+      updatePrefs,
+      resolvedTheme,
+      sessions,
+      sessionsLoading,
+      refreshSessions,
+      terminateSession,
+      natStatus,
+      refreshNatStatus,
+      knownHosts,
+      refreshKnownHosts,
+      devices,
+      saveDeviceMeta,
+      renameDevice,
+      toggleFavoriteDevice,
+      forgetDevice,
+      wsConnected,
+      liveAuditEvents,
+      lastTerminalEvent,
+      notifications,
+      tabs,
+      activeTabId,
+      setActiveTabId,
+      openDeviceTab,
+      closeTab,
+      renameTab,
+      reorderTabs,
+      splitActiveTab,
+      closeSplitPane,
+      setActivePane,
+      updatePane,
+      reconnectPane,
+      rekeyPane,
+      startSharingPane,
+      stopSharingPane,
+      snippets,
+      addSnippet,
+      removeSnippet,
+      toasts,
+      pushToast,
+      dismissToast,
+      commandPaletteOpen,
+      setCommandPaletteOpen,
+      shortcutsOpen,
+      setShortcutsOpen,
+      connectDialogOpen,
+      setConnectDialogOpen,
+      connectPreselectDeviceId,
+      openConnectDialog,
+      addDeviceOpen,
+      setAddDeviceOpen,
+      healthModalOpen,
+      setHealthModalOpen,
+    }),
+    [
+      authState,
+      refreshAuth,
+      setAuthenticatedUser,
+      logout,
+      route,
+      navigate,
+      prefs,
+      updatePrefs,
+      resolvedTheme,
+      sessions,
+      sessionsLoading,
+      refreshSessions,
+      terminateSession,
+      natStatus,
+      refreshNatStatus,
+      knownHosts,
+      refreshKnownHosts,
+      devices,
+      saveDeviceMeta,
+      renameDevice,
+      toggleFavoriteDevice,
+      forgetDevice,
+      wsConnected,
+      liveAuditEvents,
+      lastTerminalEvent,
+      notifications,
+      tabs,
+      activeTabId,
+      openDeviceTab,
+      closeTab,
+      renameTab,
+      reorderTabs,
+      splitActiveTab,
+      closeSplitPane,
+      setActivePane,
+      updatePane,
+      reconnectPane,
+      rekeyPane,
+      startSharingPane,
+      stopSharingPane,
+      snippets,
+      addSnippet,
+      removeSnippet,
+      toasts,
+      pushToast,
+      dismissToast,
+      commandPaletteOpen,
+      shortcutsOpen,
+      connectDialogOpen,
+      connectPreselectDeviceId,
+      openConnectDialog,
+      addDeviceOpen,
+      healthModalOpen,
+    ]
+  );
 
   return <PqsshContext.Provider value={value}>{children}</PqsshContext.Provider>;
 }

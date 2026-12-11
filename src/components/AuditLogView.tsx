@@ -47,6 +47,14 @@ const EVENT_TYPES = ['all', ...Object.keys(EVENT_LABELS)];
 
 type ChipPreset = 'all' | 'security' | 'keys' | 'terminal';
 
+function formatDetailsJson(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
 export function AuditLogView() {
   const { liveAuditEvents, pushToast } = usePqssh();
 
@@ -76,10 +84,12 @@ export function AuditLogView() {
         fromDate: fromDate ? new Date(fromDate).toISOString() : '',
       });
       setLogs(res.logs);
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : 'Failed to load activity log');
     } finally {
       setLoading(false);
     }
-  }, [eventType, userFilter, peerFilter, search, fromDate]);
+  }, [eventType, userFilter, peerFilter, search, fromDate, pushToast]);
 
   useEffect(() => {
     void loadLogs();
@@ -117,24 +127,30 @@ export function AuditLogView() {
       if (res.valid) {
         pushToast('ok', `Activity hash chain verified (${res.totalRows} rows).`);
       }
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : 'Failed to verify audit log integrity');
     } finally {
       setVerifying(false);
     }
   };
 
   const handleExport = async (format: 'json' | 'csv') => {
-    const blob = await api.exportAuditBlob(format, {
-      eventType,
-      user: userFilter,
-      peer: peerFilter,
-      search,
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `pqssh-audit.${format}`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const blob = await api.exportAuditBlob(format, {
+        eventType,
+        user: userFilter,
+        peer: peerFilter,
+        search,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pqssh-audit.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : 'Failed to export activity log');
+    }
   };
 
   const copySelectedJson = async () => {
@@ -449,7 +465,7 @@ export function AuditLogView() {
             <div className="space-y-1.5">
               <span className="font-medium text-ink">Event Payload</span>
               <pre className="p-3.5 rounded-xl bg-term-bg text-term-fg font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
-                {JSON.stringify(JSON.parse(selectedRow.details_json), null, 2)}
+                {formatDetailsJson(selectedRow.details_json)}
               </pre>
             </div>
           </div>
