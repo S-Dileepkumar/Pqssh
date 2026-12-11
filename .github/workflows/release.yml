@@ -30,23 +30,40 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Verify package version matches tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Resolve release tag and version
+        id: release
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
-          TAG_VER="${GITHUB_REF_NAME#v}"
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            RELEASE_TAG="$REQUESTED_TAG"
+          else
+            RELEASE_TAG="$GITHUB_REF_NAME"
+          fi
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag must look like v1.2.3 (got: $RELEASE_TAG)"
+            exit 1
+          fi
+
+          RELEASE_VER="${RELEASE_TAG#v}"
           PKG_VER="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
-          if [[ "$TAG_VER" != "$PKG_VER" ]]; then
-            echo "Updating package.json version from ${PKG_VER} to ${TAG_VER} for tag ${GITHUB_REF_NAME}"
+          if [[ "$RELEASE_VER" != "$PKG_VER" ]]; then
+            echo "Updating package.json version from ${PKG_VER} to ${RELEASE_VER}"
             node -e '
               const fs = require("fs");
               const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
               pkg.version = process.argv[1];
               fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-            ' "$TAG_VER"
+            ' "$RELEASE_VER"
           fi
+
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=$RELEASE_VER" >> "$GITHUB_ENV"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
 
       - name: Typecheck
         run: npm run lint
@@ -56,7 +73,7 @@ jobs:
 
       - name: Build checksummed release tarballs and manifests
         env:
-          PQSSH_RELEASE_BASE_URL: "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
+          PQSSH_RELEASE_BASE_URL: "https://github.com/${{ github.repository }}/releases/download/${{ steps.release.outputs.tag }}"
         run: npm run build:release
 
       - name: Verify release checksums
@@ -79,9 +96,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          name: "pqssh ${{ inputs.tag != '' && inputs.tag || github.ref_name }}"
-          prerelease: ${{ inputs.prerelease || contains(github.ref_name, '-') }}
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: "pqssh ${{ steps.release.outputs.tag }}"
+          prerelease: ${{ inputs.prerelease || contains(steps.release.outputs.tag, '-') }}
           generate_release_notes: true
           files: |
             release/pqssh-v*.tar.gz
