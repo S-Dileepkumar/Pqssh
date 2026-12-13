@@ -84,7 +84,7 @@ export function StatusBar({
 
   return (
     <>
-      <footer className="h-8 bg-surface border-t border-border px-3 flex items-center justify-between gap-4 text-[11px] shrink-0">
+      <footer className="h-7 sm:h-8 bg-surface border-t border-border px-3 flex items-center justify-between gap-4 text-[11px] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-medium text-ink truncate max-w-[160px] sm:max-w-xs">
             {pane.deviceName}

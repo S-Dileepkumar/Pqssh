@@ -48,6 +48,7 @@ export function CommandPalette() {
     updatePrefs,
     setShortcutsOpen,
     setHealthModalOpen,
+    setWalkthroughOpen,
   } = usePqssh();
 
   const [query, setQuery] = useState('');
@@ -102,6 +103,13 @@ export function CommandPalette() {
         label: 'Check connection & network health',
         icon: <ShieldCheck className="w-4 h-4" />,
         run: () => setHealthModalOpen(true),
+      },
+      {
+        id: 'open-walkthrough',
+        group: 'Diagnostics',
+        label: 'Launch Host & Observer setup walkthrough',
+        icon: <Laptop className="w-4 h-4" />,
+        run: () => setWalkthroughOpen(true),
       },
     ];
 

@@ -77,6 +77,8 @@ export interface TerminalPaneModel {
   deviceName: string;
   mode: TransportMode;
   preset: ConnectionPreset;
+  host?: string;
+  port?: number;
   wsUrl?: string;
   targetPeerId?: string;
   expectedHostFingerprint?: string;
@@ -142,6 +144,8 @@ export interface UiPreferences {
     terminalOpened: boolean;
     sharedOnce: boolean;
   };
+  walkthroughDismissed: boolean;
+  walkthroughSkipOnLogin: boolean;
   zenMode: boolean;
   sideDrawerOpen: boolean;
   sideDrawerTab: 'chat' | 'approvals' | 'notes' | 'recording';
@@ -203,6 +207,8 @@ const DEFAULT_PREFS: UiPreferences = {
     terminalOpened: false,
     sharedOnce: false,
   },
+  walkthroughDismissed: false,
+  walkthroughSkipOnLogin: false,
   zenMode: false,
   sideDrawerOpen: false,
   sideDrawerTab: 'approvals',
@@ -381,13 +387,19 @@ interface PqsshContextValue {
   setActiveTabId: (id: string) => void;
   localEnv: LocalEnvironmentInfo | null;
   localShells: LocalShellProfile[];
-  openLocalTerminalTab: (shellId?: string, cwd?: string) => Promise<string>;
+  openLocalTerminalTab: (
+    shellId?: string,
+    cwd?: string,
+    allowObserverInput?: boolean
+  ) => Promise<string>;
   sendLocalTerminalInput: (terminalId: string, data: string) => void;
   resizeLocalTerminal: (terminalId: string, cols: number, rows: number) => void;
   openDeviceTab: (opts: {
     device: DeviceSavedMeta;
     preset?: ConnectionPreset;
     mode?: TransportMode;
+    host?: string;
+    port?: number;
     wsUrl?: string;
     expectedHostFingerprint?: string;
     sigAlg?: SignatureAlgorithm;
@@ -397,6 +409,8 @@ interface PqsshContextValue {
     joinSharedRoomId?: string;
     tabTitle?: string;
     autoShare?: boolean;
+    autoShareTerminalId?: string;
+    autoShareReadOnly?: boolean;
   }) => Promise<string>;
   closeTab: (tabId: string) => Promise<void>;
   renameTab: (tabId: string, title: string) => void;
@@ -407,7 +421,11 @@ interface PqsshContextValue {
   updatePane: (paneId: string, updater: (p: TerminalPaneModel) => TerminalPaneModel) => void;
   reconnectPane: (paneId: string) => Promise<void>;
   rekeyPane: (paneId: string) => Promise<void>;
-  startSharingPane: (paneId: string) => Promise<void>;
+  startSharingPane: (
+    paneId: string,
+    terminalId?: string,
+    readOnly?: boolean
+  ) => Promise<void>;
   stopSharingPane: (paneId: string) => void;
 
   snippets: QuickSnippet[];
@@ -434,6 +452,8 @@ interface PqsshContextValue {
   setQrPairingOpen: (open: boolean) => void;
   qrPairingDeviceId: string | null;
   openQrPairingModal: (deviceId?: string) => void;
+  walkthroughOpen: boolean;
+  setWalkthroughOpen: (open: boolean) => void;
 }
 
 const PqsshContext = createContext<PqsshContextValue | null>(null);
@@ -485,6 +505,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   const [healthModalOpen, setHealthModalOpen] = useState(false);
   const [qrPairingOpen, setQrPairingOpen] = useState(false);
   const [qrPairingDeviceId, setQrPairingDeviceId] = useState<string | null>(null);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const initialWalkthroughCheckedRef = useRef(false);
 
   const pushToast = useCallback((tone: ToastMessage['tone'], text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -538,6 +560,13 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   const refreshAuth = useCallback(async () => {
     const status = await api.authStatus();
     setAuthState(status);
+    if (status.authenticated && status.user && !initialWalkthroughCheckedRef.current) {
+      initialWalkthroughCheckedRef.current = true;
+      const latestPrefs = safeReadStorage(PREFS_KEY, DEFAULT_PREFS);
+      if (!latestPrefs.walkthroughDismissed && !latestPrefs.walkthroughSkipOnLogin) {
+        setWalkthroughOpen(true);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -547,6 +576,11 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   const setAuthenticatedUser = useCallback(
     (user: NonNullable<AuthStatusResponse['user']>) => {
       setAuthState({ initialized: true, authenticated: true, user });
+      initialWalkthroughCheckedRef.current = true;
+      const latestPrefs = safeReadStorage(PREFS_KEY, DEFAULT_PREFS);
+      if (!latestPrefs.walkthroughSkipOnLogin) {
+        setWalkthroughOpen(true);
+      }
     },
     []
   );
@@ -556,6 +590,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     setAuthToken('');
     setTabs([]);
     setActiveTabId(null);
+    setWalkthroughOpen(false);
     await refreshAuth();
   }, [refreshAuth]);
 
@@ -997,6 +1032,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
 
         const res = await api.connectPipe({
           mode: pane.mode,
+          host: pane.mode === 'tcp' && pane.host?.trim() ? pane.host.trim() : undefined,
+          port: pane.mode === 'tcp' && pane.port ? pane.port : undefined,
           wsUrl:
             (pane.mode === 'ws' || pane.mode === 'relay') && pane.wsUrl?.trim()
               ? pane.wsUrl.trim()
@@ -1063,7 +1100,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openLocalTerminalTab = useCallback(
-    async (shellId?: string, cwd?: string) => {
+    async (shellId?: string, cwd?: string, allowObserverInput = true) => {
       const profile =
         (shellId ? localShells.find((s) => s.id === shellId) : undefined) ?? localShells[0];
       const label =
@@ -1098,7 +1135,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
         status: 'connecting',
         ptyMode: true,
         localShellId: shellId ?? profile?.id,
-        sharedAllowInput: true,
+        sharedAllowInput: allowObserverInput,
         sharedRole: 'owner',
         observers: [],
         chatHistory: [],
@@ -1132,6 +1169,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
             cwd,
             cols: 100,
             rows: 30,
+            allowObserverInput,
           });
           updatePane(paneId, (p) => ({
             ...p,
@@ -1164,6 +1202,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       device: DeviceSavedMeta;
       preset?: ConnectionPreset;
       mode?: TransportMode;
+      host?: string;
+      port?: number;
       wsUrl?: string;
       expectedHostFingerprint?: string;
       sigAlg?: SignatureAlgorithm;
@@ -1173,6 +1213,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       joinSharedRoomId?: string;
       tabTitle?: string;
       autoShare?: boolean;
+      autoShareTerminalId?: string;
+      autoShareReadOnly?: boolean;
     }) => {
       const preset = opts.preset ?? opts.device.preferredPreset ?? 'recommended';
       const resolved = resolvePresetOptions(
@@ -1207,6 +1249,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
         deviceName: opts.device.name,
         mode,
         preset,
+        host: opts.host,
+        port: opts.port,
         wsUrl: opts.wsUrl ?? opts.device.wsUrl,
         targetPeerId: opts.device.targetPeerId,
         expectedHostFingerprint:
@@ -1251,7 +1295,11 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       void (async () => {
         const ok = await connectPaneInternal(pane);
         if (ok && opts.autoShare) {
-          await startSharingPaneRef.current?.(paneId);
+          await startSharingPaneRef.current?.(
+            paneId,
+            opts.autoShareTerminalId,
+            opts.autoShareReadOnly
+          );
         }
       })();
       return tabId;
@@ -1406,13 +1454,13 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startSharingPane = useCallback(
-    async (paneId: string) => {
+    async (paneId: string, requestedTerminalId?: string, readOnly?: boolean) => {
       const tab = tabsRef.current.find((t) => t.panes.some((p) => p.paneId === paneId));
       const pane = tab?.panes.find((p) => p.paneId === paneId);
       if (!pane) return;
       try {
         if (pane.sessionId) {
-          const res = await api.observePipe(pane.sessionId);
+          const res = await api.observePipe(pane.sessionId, requestedTerminalId, readOnly);
           updatePane(paneId, (p) => ({
             ...p,
             sharedRoomId: res.attached.terminalId,
@@ -1425,15 +1473,18 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
           }));
         } else {
           const list = await api.getTerminals();
-          const room = list.terminals[0];
+          const room =
+            (requestedTerminalId
+              ? list.terminals.find((t) => t.id === requestedTerminalId)
+              : undefined) ?? list.terminals[0];
           if (!room) throw new Error('No shared shell available on host.');
           const snap = await api.getTerminalSnapshot(room.id);
           updatePane(paneId, (p) => ({
             ...p,
             sharedRoomId: snap.terminal.id,
             sharedAttachedPipeId: null,
-            sharedAllowInput: snap.terminal.allowObserverInput,
-            sharedRole: 'driver',
+            sharedAllowInput: readOnly ? false : snap.terminal.allowObserverInput,
+            sharedRole: readOnly ? 'observer' : 'driver',
             observers: snap.terminal.observers,
             chatHistory: snap.terminal.chatHistory ?? [],
             pendingApprovals: snap.terminal.pendingApprovals ?? [],
@@ -1572,6 +1623,11 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
         }
         return;
       }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'z' && route === 'terminal') {
+        e.preventDefault();
+        updatePrefs({ zenMode: !prefs.zenMode });
+        return;
+      }
       if (e.key === '?' && !inInput && !target?.closest('.xterm')) {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -1583,6 +1639,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     authState?.authenticated,
     activeTabId,
     route,
+    prefs.zenMode,
+    updatePrefs,
     openConnectDialog,
     closeTab,
     splitActiveTab,
@@ -1659,6 +1717,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       setQrPairingOpen,
       qrPairingDeviceId,
       openQrPairingModal,
+      walkthroughOpen,
+      setWalkthroughOpen,
     }),
     [
       authState,
@@ -1722,6 +1782,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       qrPairingOpen,
       qrPairingDeviceId,
       openQrPairingModal,
+      walkthroughOpen,
     ]
   );
 

@@ -860,7 +860,7 @@ export function TerminalPane({
         <button
           type="button"
           onClick={() => termRef.current?.scrollToBottom()}
-          className="absolute bottom-4 right-4 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-elevated border border-border-strong shadow-md text-xs font-medium text-ink hover:bg-surface cursor-pointer"
+          className="absolute bottom-4 right-4 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-elevated border border-border-strong shadow-md text-xs font-medium text-ink hover:bg-surface cursor-pointer"
         >
           <ArrowDown className="w-3.5 h-3.5" />
           <span>Scroll to bottom</span>

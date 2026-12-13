@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Check,
   Copy,
   Hand,
   Lock,
+  QrCode,
   Share2,
   StopCircle,
   UserMinus,
@@ -24,15 +26,21 @@ export function SharePopover({
   anchorRef: React.RefObject<HTMLElement | null>;
   pane: TerminalPaneModel;
 }) {
-  const { startSharingPane, stopSharingPane, updatePane, pushToast } = usePqssh();
+  const { startSharingPane, stopSharingPane, updatePane, natStatus, pushToast } = usePqssh();
 
-  const [readOnlyLock, setReadOnlyLock] = useState(!pane.sharedAllowInput);
+  const [readOnlyLock, setReadOnlyLock] = useState(
+    pane.sharedAllowInput === undefined ? false : !pane.sharedAllowInput
+  );
   const [expiry, setExpiry] = useState<'15m' | '1h' | '8h' | 'session'>('1h');
   const [copiedKey, setCopiedKey] = useState<'link' | 'cli' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
 
   const isSharing = Boolean(pane.sharedRoomId);
   const roomId = pane.sharedRoomId || 'daemon-console';
+  const relayAuthRequired = Boolean(natStatus?.relayAuthRequired);
+  const relayTokenFlag = relayAuthRequired ? ' --relay-token "$PQSSH_RELAY_TOKEN"' : '';
   const httpOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'https://localhost:3000';
   const wsOrigin =
@@ -44,9 +52,20 @@ export function SharePopover({
   const joinLink = `${httpOrigin}/#terminal?join=${encodeURIComponent(roomId)}${
     readOnlyLock ? '&readonly=1' : ''
   }`;
-  const cliCommand = `pqssh observe operator@${peerId} --mode relay --relay-url ${wsOrigin}/pqssh-relay --peer-id ${peerId} --terminal ${roomId}${
+  const cliCommand = `pqssh observe operator@${peerId} --mode relay --relay-url ${wsOrigin}/pqssh-relay --peer-id ${peerId} --terminal ${roomId}${relayTokenFlag}${
     readOnlyLock ? ' --read-only' : ''
   }`;
+
+  useEffect(() => {
+    if (!open || !showQr) return;
+    QRCode.toDataURL(joinLink, {
+      margin: 1,
+      width: 140,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => setQrDataUrl(url))
+      .catch(() => setQrDataUrl(''));
+  }, [open, showQr, joinLink]);
 
   const copyText = async (which: 'link' | 'cli', text: string) => {
     try {
@@ -64,7 +83,7 @@ export function SharePopover({
       if (isSharing) {
         stopSharingPane(pane.paneId);
       } else {
-        await startSharingPane(pane.paneId);
+        await startSharingPane(pane.paneId, undefined, readOnlyLock);
       }
     } finally {
       setBusy(false);
@@ -180,12 +199,33 @@ export function SharePopover({
           </Select>
         </div>
 
-        {/* Copy Link & CLI Command */}
-        <div className="space-y-2 pt-2 border-t border-border">
+        {/* Copy Link, CLI Command & QR Invite */}
+        <div className="space-y-2.5 pt-2 border-t border-border">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-ink-secondary">Invite options</span>
-            <span className="text-[10px] font-mono text-ink-muted">room: {roomId}</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-mono text-ink-muted">room: {roomId}</span>
+              <button
+                type="button"
+                onClick={() => setShowQr((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline cursor-pointer"
+              >
+                <QrCode className="w-3 h-3" />
+                <span>{showQr ? 'Hide QR' : 'QR'}</span>
+              </button>
+            </div>
           </div>
+
+          {showQr && qrDataUrl && (
+            <div className="flex flex-col items-center gap-1.5 p-3 rounded-lg bg-surface-muted border border-border">
+              <div className="p-1.5 bg-white rounded-md">
+                <img src={qrDataUrl} alt="Terminal invite QR code" className="w-32 h-32 block" />
+              </div>
+              <span className="text-[10px] text-ink-muted">
+                Scan on phone or tablet to open this room
+              </span>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2">
             <Button
@@ -226,6 +266,13 @@ export function SharePopover({
               )}
             </Button>
           </div>
+
+          {relayAuthRequired && (
+            <p className="text-[11px] text-warn">
+              CLI observers need <code className="font-mono">PQSSH_RELAY_TOKEN</code> from{' '}
+              <code className="font-mono">~/.config/pqssh/relay.token</code>.
+            </p>
+          )}
         </div>
 
         {/* Live Observer List & Control Handover */}

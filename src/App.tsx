@@ -50,6 +50,11 @@ const QrPairingModal = lazy(() =>
     default: m.QrPairingModal,
   }))
 );
+const WalkthroughModal = lazy(() =>
+  import('./components/WalkthroughModal.tsx').then((m) => ({
+    default: m.WalkthroughModal,
+  }))
+);
 
 function ViewFallback() {
   return (
@@ -72,6 +77,7 @@ function PqsshAppRoot() {
     addDeviceOpen,
     healthModalOpen,
     qrPairingOpen,
+    walkthroughOpen,
   } = usePqssh();
 
   if (!authState) {
@@ -116,6 +122,7 @@ function PqsshAppRoot() {
         {addDeviceOpen && <AddDeviceWizard />}
         {healthModalOpen && <ConnectionHealth />}
         {qrPairingOpen && <QrPairingModal />}
+        {walkthroughOpen && <WalkthroughModal />}
       </Suspense>
       <ToastViewport toasts={toasts} onDismiss={dismissToast} />
     </>

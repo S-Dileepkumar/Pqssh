@@ -28,6 +28,7 @@ export function AddDeviceWizard() {
     openQrPairingModal,
     prefs,
     updatePrefs,
+    natStatus,
     refreshNatStatus,
     pushToast,
   } = usePqssh();
@@ -46,11 +47,13 @@ export function AddDeviceWizard() {
       ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
       : 'ws://localhost:3000';
 
+  const relayAuthRequired = Boolean(natStatus?.relayAuthRequired);
   const cleanPeer = peerId.trim() || 'linux-2';
+  const relayTokenFlag = relayAuthRequired ? ' --relay-token "$PQSSH_RELAY_TOKEN"' : '';
   const installAndRunCmd =
     platform === 'android' || platform === 'ios'
       ? `curl -fsSL ${origin}/downloads/pqssh-mobile-agent.py -o pqssh-agent.py && python3 pqssh-agent.py`
-      : `curl -fsSL ${origin}/downloads/pqssh-install.sh | bash && pqssh share --relay ${wsOrigin}/pqssh-relay --peer-id ${cleanPeer}`;
+      : `curl -fsSL ${origin}/downloads/pqssh-install.sh | bash && pqssh share --relay ${wsOrigin}/pqssh-relay --peer-id ${cleanPeer}${relayTokenFlag}`;
 
   useEffect(() => {
     if (!addDeviceOpen) {
@@ -254,6 +257,7 @@ export function AddDeviceWizard() {
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
               placeholder="e.g. Home Server"
+              hint="Display name shown in your device list and tabs."
             />
             <Input
               label="Device ID (peer-id)"
@@ -261,6 +265,7 @@ export function AddDeviceWizard() {
               value={peerId}
               onChange={(e) => setPeerId(e.target.value.replace(/\s+/g, '-'))}
               placeholder="linux-2"
+              hint="Short relay identifier without spaces (e.g. office-linux)."
               className="font-mono"
             />
           </div>
@@ -330,6 +335,12 @@ export function AddDeviceWizard() {
                   <span>Advanced QR &amp; pass</span>
                 </Button>
               </div>
+              {relayAuthRequired && platform !== 'android' && platform !== 'ios' && (
+                <p className="text-[11px] text-warn">
+                  Relay auth enabled: export <code className="font-mono">PQSSH_RELAY_TOKEN</code> from{' '}
+                  <code className="font-mono">~/.config/pqssh/relay.token</code> on the remote device first.
+                </p>
+              )}
             </div>
           </div>
 

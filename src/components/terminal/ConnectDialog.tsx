@@ -279,6 +279,7 @@ export function ConnectDialog() {
               value={customHost}
               onChange={(e) => setCustomHost(e.target.value)}
               placeholder="linux-2 or 192.168.1.40"
+              hint="Enter a registered relay peer name, IP address, or LAN hostname."
               className="font-mono"
             />
           )}
@@ -363,6 +364,7 @@ export function ConnectDialog() {
                   value={wsUrl}
                   onChange={(e) => setWsUrl(e.target.value)}
                   placeholder="Blank uses this server"
+                  hint="Encrypted tunnel endpoint if connecting through a separate relay."
                   className="font-mono"
                 />
               </div>
@@ -372,6 +374,7 @@ export function ConnectDialog() {
                 value={expectedFp}
                 onChange={(e) => setExpectedFp(e.target.value)}
                 placeholder="SHA384:..."
+                hint="Locks this connection to an exact host identity key."
                 className="font-mono"
               />
 

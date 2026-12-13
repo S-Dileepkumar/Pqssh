@@ -1453,17 +1453,43 @@ async function startServer() {
         ? req.body.expectedHostFingerprint.trim()
         : undefined;
 
+    let tcpHost = '127.0.0.1';
+    let tcpPort = daemon.config.daemon.ssh_port;
+    if (mode === 'tcp') {
+      if (typeof req.body?.host === 'string' && req.body.host.trim()) {
+        const candidateHost = req.body.host.trim();
+        const lowerHost = candidateHost.toLowerCase();
+        if (
+          !/^[a-zA-Z0-9._:-]{1,253}$/.test(candidateHost) ||
+          lowerHost.startsWith('169.254.') ||
+          lowerHost.includes('metadata')
+        ) {
+          res.status(400).json({ error: 'Invalid or blocked target host address' });
+          return;
+        }
+        tcpHost = candidateHost;
+      }
+      if (req.body?.port !== undefined && req.body?.port !== '') {
+        const parsedPort = Number(req.body.port);
+        if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+          res.status(400).json({ error: 'TCP port must be an integer between 1 and 65535' });
+          return;
+        }
+        tcpPort = parsedPort;
+      }
+    }
+
     try {
       const kp = generateSigningKeypair(sigAlg);
       const clientSession = await connectPqsshClient({
         mode,
-        host: '127.0.0.1',
+        host: tcpHost,
         port:
           mode === 'ws'
             ? PORT
             : mode === 'udp-p2p'
               ? daemon.udpPort
-              : daemon.config.daemon.ssh_port,
+              : tcpPort,
         wsUrl: customWsUrl ?? (mode === 'ws' ? `ws://127.0.0.1:${PORT}/pqssh` : undefined),
         relayUrl:
           mode === 'relay'
@@ -1793,8 +1819,9 @@ async function startServer() {
       typeof req.body?.terminalId === 'string' && req.body.terminalId.trim()
         ? req.body.terminalId.trim()
         : undefined;
+    const requestedRole = req.body?.readOnly === true ? 'observer' : undefined;
     try {
-      const attached = await pipe.attachTerminal(terminalId);
+      const attached = await pipe.attachTerminal(terminalId, requestedRole);
       pipe.onTerminalOutput((ev) => {
         daemon.broadcastMonitor({ type: 'pipe:term_out', pipeSessionId: id, event: ev });
       });

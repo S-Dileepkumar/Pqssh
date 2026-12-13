@@ -4,9 +4,13 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Compass,
   Laptop,
+  Maximize2,
+  Minimize2,
   Plus,
   Smartphone,
+  Sparkles,
   Star,
   Terminal,
   TerminalSquare,
@@ -33,6 +37,7 @@ export function TerminalWorkspace() {
     localShells,
     openConnectDialog,
     setAddDeviceOpen,
+    setWalkthroughOpen,
     setActivePane,
     closeSplitPane,
     prefs,
@@ -55,6 +60,7 @@ export function TerminalWorkspace() {
   const [snipCmd, setSnipCmd] = useState('');
   const [dragHoverFiles, setDragHoverFiles] = useState(false);
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
+  const [mobileSnippetsOpen, setMobileSnippetsOpen] = useState(false);
   const touchSwipeStartX = useRef<number | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
@@ -166,6 +172,10 @@ export function TerminalWorkspace() {
               <Plus className="w-4 h-4" />
               <span>Add your first device</span>
             </Button>
+            <Button variant="ghost" onClick={() => setWalkthroughOpen(true)}>
+              <Compass className="w-4 h-4" />
+              <span>Two-System Walkthrough</span>
+            </Button>
           </div>
 
           {localShells.length > 1 && (
@@ -235,9 +245,13 @@ export function TerminalWorkspace() {
     >
       <TabStrip />
 
-      {/* Collapsible Quick Actions / Snippets Strip */}
-      {prefs.quickActionsOpen && activePane && (
-        <div className="bg-surface border-b border-border px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs shrink-0">
+      {/* Collapsible Quick Actions / Snippets Strip (desktop respects prefs; mobile opens on demand) */}
+      {activePane && (prefs.quickActionsOpen || mobileSnippetsOpen) && (
+        <div
+          className={`${
+            mobileSnippetsOpen ? 'flex' : 'hidden md:flex'
+          } bg-surface border-b border-border px-3 py-1.5 items-center gap-1.5 overflow-x-auto text-xs shrink-0`}
+        >
           <span className="text-[11px] font-medium text-ink-muted mr-1 shrink-0">
             Quick commands:
           </span>
@@ -382,7 +396,7 @@ export function TerminalWorkspace() {
 
       {/* Mobile Extra-Keys Bar */}
       {activePane && (
-        <div className="md:hidden bg-surface border-t border-border px-2 py-1.5 flex items-center gap-1 overflow-x-auto text-xs shrink-0">
+        <div className="md:hidden bg-surface border-t border-border px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs shrink-0">
           {[
             { label: 'Esc', seq: '\x1b' },
             { label: 'Tab', seq: '\t' },
@@ -396,7 +410,7 @@ export function TerminalWorkspace() {
               key={k.label}
               type="button"
               onClick={() => sendRawToTerminalPane(activePane.paneId, k.seq)}
-              className="h-7 px-2.5 rounded bg-surface-muted border border-border font-mono text-[11px] text-ink shrink-0 cursor-pointer"
+              className="h-9 px-2.5 rounded-lg bg-surface-muted border border-border font-mono text-[11px] text-ink shrink-0 cursor-pointer"
             >
               {k.label}
             </button>
@@ -405,7 +419,7 @@ export function TerminalWorkspace() {
             type="button"
             aria-label="Up arrow"
             onClick={() => sendRawToTerminalPane(activePane.paneId, '\x1b[A')}
-            className="h-7 px-2 rounded bg-surface-muted border border-border text-ink shrink-0"
+            className="h-9 px-2.5 rounded-lg bg-surface-muted border border-border text-ink shrink-0 cursor-pointer"
           >
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
@@ -413,7 +427,7 @@ export function TerminalWorkspace() {
             type="button"
             aria-label="Down arrow"
             onClick={() => sendRawToTerminalPane(activePane.paneId, '\x1b[B')}
-            className="h-7 px-2 rounded bg-surface-muted border border-border text-ink shrink-0"
+            className="h-9 px-2.5 rounded-lg bg-surface-muted border border-border text-ink shrink-0 cursor-pointer"
           >
             <ArrowDown className="w-3.5 h-3.5" />
           </button>
@@ -421,7 +435,7 @@ export function TerminalWorkspace() {
             type="button"
             aria-label="Left arrow"
             onClick={() => sendRawToTerminalPane(activePane.paneId, '\x1b[D')}
-            className="h-7 px-2 rounded bg-surface-muted border border-border text-ink shrink-0"
+            className="h-9 px-2.5 rounded-lg bg-surface-muted border border-border text-ink shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
           </button>
@@ -429,9 +443,39 @@ export function TerminalWorkspace() {
             type="button"
             aria-label="Right arrow"
             onClick={() => sendRawToTerminalPane(activePane.paneId, '\x1b[C')}
-            className="h-7 px-2 rounded bg-surface-muted border border-border text-ink shrink-0"
+            className="h-9 px-2.5 rounded-lg bg-surface-muted border border-border text-ink shrink-0 cursor-pointer"
           >
             <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Toggle quick commands"
+            onClick={() => setMobileSnippetsOpen((v) => !v)}
+            className={`h-9 px-2.5 rounded-lg border inline-flex items-center gap-1 text-[11px] font-medium shrink-0 cursor-pointer ${
+              mobileSnippetsOpen
+                ? 'bg-accent-soft border-accent/40 text-accent'
+                : 'bg-surface-muted border-border text-ink-secondary'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Cmds</span>
+          </button>
+          <button
+            type="button"
+            aria-label={prefs.zenMode ? 'Exit fullscreen' : 'Fullscreen terminal'}
+            onClick={() => updatePrefs({ zenMode: !prefs.zenMode })}
+            className={`h-9 px-2.5 rounded-lg border inline-flex items-center gap-1 text-[11px] font-medium shrink-0 cursor-pointer ${
+              prefs.zenMode
+                ? 'bg-accent text-accent-fg border-transparent'
+                : 'bg-surface-muted border-border text-ink-secondary'
+            }`}
+          >
+            {prefs.zenMode ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+            <span>{prefs.zenMode ? 'Exit' : 'Full'}</span>
           </button>
         </div>
       )}

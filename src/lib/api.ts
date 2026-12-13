@@ -318,6 +318,8 @@ export const api = {
     }>('/api/nat/probe', { method: 'POST' }),
   connectPipe: (payload: {
     mode: 'ws' | 'tcp' | 'relay' | 'udp-p2p';
+    host?: string;
+    port?: number;
     wsUrl?: string;
     targetPeerId?: string;
     expectedHostFingerprint?: string;
@@ -447,13 +449,14 @@ export const api = {
       signerPubKeyB64: string;
       signatureB64: string;
     }>(`/api/terminals/${encodeURIComponent(id)}/recording`),
-  observePipe: (sessionId: string, terminalId?: string) =>
+  observePipe: (sessionId: string, terminalId?: string, readOnly?: boolean) =>
     apiFetch<{
       attached: {
         terminalId: string;
         label: string;
         allowObserverInput: boolean;
         role: TerminalRole;
+        ptyMode?: boolean;
         scrollback: string;
         observers: SharedTerminalObserverSummary[];
         chatHistory: SharedTerminalChatEvent[];
@@ -461,7 +464,7 @@ export const api = {
       };
     }>(`/api/pipe/${encodeURIComponent(sessionId)}/observe`, {
       method: 'POST',
-      body: JSON.stringify({ terminalId }),
+      body: JSON.stringify({ terminalId, readOnly }),
     }),
   sendPipeObserverInput: (sessionId: string, terminalId: string, data: string) =>
     apiFetch<{

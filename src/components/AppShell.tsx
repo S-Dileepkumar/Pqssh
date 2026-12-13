@@ -68,6 +68,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setAddDeviceOpen,
     setHealthModalOpen,
     openConnectDialog,
+    walkthroughOpen,
+    setWalkthroughOpen,
   } = usePqssh();
 
   const [railHovered, setRailHovered] = useState(false);
@@ -125,7 +127,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     prefs.onboardingCompleted.terminalOpened &&
     prefs.onboardingCompleted.sharedOnce;
 
-  const showOnboarding = !prefs.onboardingDismissed && !allOnboardDone && !prefs.zenMode;
+  const showOnboarding =
+    !walkthroughOpen &&
+    prefs.walkthroughDismissed &&
+    !prefs.onboardingDismissed &&
+    !allOnboardDone &&
+    !prefs.zenMode &&
+    !(route === 'terminal' && tabs.length > 0);
 
   const themeOptions: { id: ThemePreference; label: string; icon: React.ReactNode }[] = [
     { id: 'dark', label: 'Dark', icon: <Moon className="w-3.5 h-3.5" /> },
@@ -297,7 +305,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
                 </div>
 
-                <div className="pt-1 border-t border-border flex items-center justify-between gap-2">
+                <div className="pt-1 border-t border-border space-y-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setWalkthroughOpen(true);
+                    }}
+                    className="w-full justify-start"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    <span>Setup walkthrough</span>
+                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -321,7 +341,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* Slim Top Bar */}
         {!prefs.zenMode && (
-          <header className="h-13 bg-surface border-b border-border px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-20">
+          <header className="h-11 md:h-13 bg-surface border-b border-border px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-20">
             <div className="flex items-center gap-2 text-xs min-w-0">
               <span className="font-semibold text-ink-muted hidden sm:inline">pqssh</span>
               <span className="text-border-strong hidden sm:inline">/</span>
@@ -496,14 +516,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => updatePrefs({ onboardingDismissed: true })}
-              className="inline-flex items-center gap-1 text-[11px] text-ink-muted hover:text-ink self-end lg:self-auto cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Dismiss</span>
-            </button>
+            <div className="flex items-center gap-3 self-end lg:self-auto">
+              <button
+                type="button"
+                onClick={() => setWalkthroughOpen(true)}
+                className="text-[11px] font-medium text-accent hover:underline cursor-pointer"
+              >
+                Open walkthrough
+              </button>
+              <button
+                type="button"
+                onClick={() => updatePrefs({ onboardingDismissed: true })}
+                className="inline-flex items-center gap-1 text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Dismiss</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -523,7 +552,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Mobile Bottom Navigation Bar */}
         {!prefs.zenMode && (
           <nav
-            className="md:hidden h-14 bg-surface border-t border-border flex items-center justify-around px-1 shrink-0 z-20"
+            className="md:hidden h-12 bg-surface border-t border-border flex items-center justify-around px-1 shrink-0 z-20"
             aria-label="Mobile navigation"
           >
             {(['terminal', 'devices', 'sessions'] as RouteId[]).map((id) => {
