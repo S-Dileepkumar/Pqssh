@@ -380,6 +380,8 @@ export const api = {
         allowObserverInput: boolean;
         fourEyesApproval: boolean;
         redactSecrets: boolean;
+        ptyMode?: boolean;
+        shellLabel?: string;
         createdAt: string;
         observerCount: number;
         observers: SharedTerminalObserverSummary[];
@@ -397,6 +399,8 @@ export const api = {
         allowObserverInput: boolean;
         fourEyesApproval: boolean;
         redactSecrets: boolean;
+        ptyMode?: boolean;
+        shellLabel?: string;
         scrollback: string;
         observers: SharedTerminalObserverSummary[];
         chatHistory: SharedTerminalChatEvent[];
@@ -494,4 +498,65 @@ export const api = {
         body: JSON.stringify({ terminalId, decision }),
       }
     ),
+  getLocalShells: () =>
+    apiFetch<{ environment: LocalEnvironmentInfo; shells: LocalShellProfile[] }>(
+      '/api/terminals/local/shells'
+    ),
+  openLocalTerminal: (payload?: {
+    shellId?: string;
+    cwd?: string;
+    cols?: number;
+    rows?: number;
+    allowObserverInput?: boolean;
+  }) =>
+    apiFetch<{
+      terminalId: string;
+      label: string;
+      shellId: string;
+      shellLabel: string;
+      pid: number;
+      cwd: string;
+      isWsl: boolean;
+      ptyMode: boolean;
+      allowObserverInput: boolean;
+      hostFingerprint: string;
+      suite: string;
+      scrollback: string;
+      observers: SharedTerminalObserverSummary[];
+    }>('/api/terminals/local', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+  resizeLocalTerminal: (terminalId: string, cols: number, rows: number) =>
+    apiFetch<{ ok: boolean }>(`/api/terminals/local/${encodeURIComponent(terminalId)}/resize`, {
+      method: 'POST',
+      body: JSON.stringify({ cols, rows }),
+    }),
+  closeLocalTerminal: (terminalId: string) =>
+    apiFetch<{ closed: boolean }>(`/api/terminals/local/${encodeURIComponent(terminalId)}`, {
+      method: 'DELETE',
+    }),
 };
+
+export interface LocalShellProfile {
+  id: string;
+  label: string;
+  kind: 'wsl' | 'bash' | 'zsh' | 'sh' | 'powershell' | 'cmd';
+  command: string;
+  args: string[];
+  description: string;
+  isWsl: boolean;
+  available: boolean;
+}
+
+export interface LocalEnvironmentInfo {
+  platform: string;
+  arch: string;
+  hostname: string;
+  username: string;
+  isWsl: boolean;
+  wslDistro: string | null;
+  defaultCwd: string;
+  pythonPtyAvailable: boolean;
+}
+

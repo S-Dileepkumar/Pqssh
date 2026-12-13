@@ -33,6 +33,7 @@ import {
   type HostIdentityProvider,
   type ProtocolMetricsSink,
 } from './protocol.ts';
+import { LocalShellManager } from './local-shell.ts';
 import { PqsshStore } from './store.ts';
 import { SharedTerminalHub } from './terminal-hub.ts';
 import type { PqsshCertificate, PqsshConfig, SignatureAlgorithm } from './types.ts';
@@ -52,6 +53,7 @@ export class PqsshDaemon implements HostIdentityProvider, ProtocolMetricsSink {
   public readonly stunServer = new PqsshStunServer();
   public readonly relayCoordinator: PqsshRelayCoordinator;
   public readonly terminalHub = new SharedTerminalHub();
+  public readonly localShells = new LocalShellManager(this.terminalHub);
   public udpPort = 0;
   public lastSelfTest: SelfTestReport | null = null;
   public readonly metrics = {
@@ -594,7 +596,8 @@ export class PqsshDaemon implements HostIdentityProvider, ProtocolMetricsSink {
       this.broadcastMonitor({ type: 'terminal:approval', event });
     });
 
-    this.monitorWsServer.on('connection', (ws) => {
+    this.monitorWsServer.on('connection', (ws, req) => {
+      const authedUser = (req as { _pqsshUser?: { username: string; role: string } })._pqsshUser;
       ws.send(
         JSON.stringify({
           type: 'init',
@@ -603,6 +606,45 @@ export class PqsshDaemon implements HostIdentityProvider, ProtocolMetricsSink {
           terminals: this.terminalHub.listRooms(),
         })
       );
+
+      ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8')) as {
+            type?: string;
+            terminalId?: string;
+            data?: string;
+            cols?: number;
+            rows?: number;
+          };
+          if (!authedUser) return;
+          if (msg.type === 'terminal:input' && typeof msg.terminalId === 'string' && typeof msg.data === 'string') {
+            const res = this.terminalHub.submitObserverInput(msg.terminalId, msg.data, {
+              sessionId: `dash_${authedUser.username}`,
+              username: authedUser.username,
+              peerAddr: 'dashboard',
+            });
+            if (!res.accepted) {
+              ws.send(
+                JSON.stringify({
+                  type: 'terminal:input_rejected',
+                  terminalId: msg.terminalId,
+                  reason: res.reason,
+                  pendingApproval: res.pendingApproval ?? null,
+                })
+              );
+            }
+          } else if (
+            msg.type === 'terminal:resize' &&
+            typeof msg.terminalId === 'string' &&
+            typeof msg.cols === 'number' &&
+            typeof msg.rows === 'number'
+          ) {
+            this.terminalHub.resizeRoom(msg.terminalId, msg.cols, msg.rows);
+          }
+        } catch {
+          // ignore malformed client messages
+        }
+      });
     });
 
     httpServer.on('upgrade', (request, socket, head) => {
@@ -641,6 +683,7 @@ export class PqsshDaemon implements HostIdentityProvider, ProtocolMetricsSink {
           socket.destroy();
           return;
         }
+        (request as { _pqsshUser?: { username: string; role: string } })._pqsshUser = authed;
         this.monitorWsServer!.handleUpgrade(request, socket, head, (ws) => {
           this.monitorWsServer!.emit('connection', ws, request);
         });
@@ -650,6 +693,7 @@ export class PqsshDaemon implements HostIdentityProvider, ProtocolMetricsSink {
   }
 
   public async shutdown(): Promise<void> {
+    this.localShells.closeAll();
     for (const [id, handle] of this.activeSessions) {
       handle.terminate('Daemon graceful shutdown', 'daemon');
       this.activeSessions.delete(id);

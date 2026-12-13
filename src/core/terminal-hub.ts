@@ -75,6 +75,8 @@ export interface SharedTerminalRoomSummary {
   allowObserverInput: boolean;
   fourEyesApproval: boolean;
   redactSecrets: boolean;
+  ptyMode?: boolean;
+  shellLabel?: string;
   createdAt: string;
   observerCount: number;
   observers: SharedTerminalObserverSummary[];
@@ -90,6 +92,8 @@ interface InternalRoom {
   allowObserverInput: boolean;
   fourEyesApproval: boolean;
   redactSecretsEnabled: boolean;
+  ptyMode: boolean;
+  shellLabel?: string;
   createdAt: string;
   createdMs: number;
   scrollbackChunks: string[];
@@ -102,6 +106,8 @@ interface InternalRoom {
     data: string,
     actor: { sessionId: string; username: string; peerAddr: string }
   ) => void;
+  onResize?: (cols: number, rows: number) => void;
+  onClose?: () => void;
 }
 
 const MAX_SCROLLBACK_BYTES = 65536;
@@ -183,10 +189,14 @@ export class SharedTerminalHub {
     allowObserverInput: boolean;
     fourEyesApproval?: boolean;
     redactSecrets?: boolean;
+    ptyMode?: boolean;
+    shellLabel?: string;
     onInput: (
       data: string,
       actor: { sessionId: string; username: string; peerAddr: string }
     ) => void;
+    onResize?: (cols: number, rows: number) => void;
+    onClose?: () => void;
   }): SharedTerminalRoomSummary {
     const cleanId =
       (params.id || 'default').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64) || 'default';
@@ -201,6 +211,8 @@ export class SharedTerminalHub {
       allowObserverInput: params.allowObserverInput,
       fourEyesApproval: params.fourEyesApproval ?? true,
       redactSecretsEnabled: params.redactSecrets ?? true,
+      ptyMode: Boolean(params.ptyMode),
+      shellLabel: params.shellLabel,
       createdAt: new Date(nowMs).toISOString(),
       createdMs: nowMs,
       scrollbackChunks: [],
@@ -210,6 +222,8 @@ export class SharedTerminalHub {
       pendingApprovals: new Map(),
       observers: new Map(),
       onInput: params.onInput,
+      onResize: params.onResize,
+      onClose: params.onClose,
     };
     this.rooms.set(cleanId, room);
     this.notifyRooms();
@@ -232,6 +246,8 @@ export class SharedTerminalHub {
     allowObserverInput: boolean;
     fourEyesApproval: boolean;
     redactSecrets: boolean;
+    ptyMode: boolean;
+    shellLabel?: string;
     scrollback: string;
     observers: SharedTerminalObserverSummary[];
     chatHistory: SharedTerminalChatEvent[];
@@ -247,6 +263,8 @@ export class SharedTerminalHub {
       allowObserverInput: room.allowObserverInput,
       fourEyesApproval: room.fourEyesApproval,
       redactSecrets: room.redactSecretsEnabled,
+      ptyMode: room.ptyMode,
+      shellLabel: room.shellLabel,
       scrollback: room.scrollbackChunks.join(''),
       observers: this.getObserverList(room),
       chatHistory: [...room.chatHistory],
@@ -276,6 +294,8 @@ export class SharedTerminalHub {
       allowObserverInput: room.allowObserverInput,
       fourEyesApproval: room.fourEyesApproval,
       redactSecrets: room.redactSecretsEnabled,
+      ptyMode: room.ptyMode,
+      shellLabel: room.shellLabel,
       createdAt: room.createdAt,
       observerCount: room.observers.size,
       observers: this.getObserverList(room),
@@ -334,6 +354,7 @@ export class SharedTerminalHub {
     label: string;
     allowObserverInput: boolean;
     role: TerminalRole;
+    ptyMode?: boolean;
     scrollback: string;
     observers: SharedTerminalObserverSummary[];
     chatHistory: SharedTerminalChatEvent[];
@@ -367,6 +388,7 @@ export class SharedTerminalHub {
       label: room.label,
       allowObserverInput: room.allowObserverInput,
       role: assignedRole,
+      ptyMode: room.ptyMode,
       scrollback: room.scrollbackChunks.join(''),
       observers,
       chatHistory: [...room.chatHistory],
@@ -374,6 +396,13 @@ export class SharedTerminalHub {
         (a) => a.status === 'pending'
       ),
     };
+  }
+
+  public resizeRoom(terminalId: string, cols: number, rows: number): boolean {
+    const room = this.rooms.get(terminalId);
+    if (!room?.onResize) return false;
+    room.onResize(cols, rows);
+    return true;
   }
 
   public setObserverRole(
@@ -618,11 +647,16 @@ export class SharedTerminalHub {
   public closeRoom(terminalId: string, reason = 'Host closed shared terminal'): void {
     const room = this.rooms.get(terminalId);
     if (!room) return;
+    this.rooms.delete(terminalId);
+    try {
+      room.onClose?.();
+    } catch {
+      // ignore
+    }
     for (const obs of room.observers.values()) {
       obs.onClosed(reason);
     }
     room.observers.clear();
-    this.rooms.delete(terminalId);
     this.notifyRooms();
   }
 }

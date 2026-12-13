@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  TerminalSquare,
 } from 'lucide-react';
 import type { SignatureAlgorithm } from '../../core/types.ts';
 import {
@@ -26,6 +27,9 @@ export function ConnectDialog() {
     connectPreselectDeviceId,
     devices,
     openDeviceTab,
+    openLocalTerminalTab,
+    localEnv,
+    localShells,
     setAddDeviceOpen,
   } = usePqssh();
 
@@ -103,6 +107,12 @@ export function ConnectDialog() {
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (selectedDeviceId === '__local_shell__') {
+      setConnectDialogOpen(false);
+      await openLocalTerminalTab();
+      return;
+    }
+
     let targetDevice: DeviceSavedMeta;
 
     if (selectedDeviceId === '__custom__') {
@@ -220,6 +230,31 @@ export function ConnectDialog() {
                 </button>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => setSelectedDeviceId('__local_shell__')}
+              className={`p-3 rounded-lg border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                selectedDeviceId === '__local_shell__'
+                  ? 'border-accent bg-accent-soft'
+                  : 'border-border bg-surface hover:bg-surface-muted'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <TerminalSquare className="w-4 h-4 text-accent shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-medium text-ink truncate">
+                    {localEnv?.isWsl
+                      ? `WSL Terminal (${localEnv.wslDistro || 'Linux'})`
+                      : 'Local System Shell'}
+                  </p>
+                  <p className="text-[11px] text-ink-muted font-mono truncate">
+                    {localShells[0]?.command || 'bash/sh'} · interactive PTY
+                  </p>
+                </div>
+              </div>
+              <span className="w-2 h-2 rounded-full shrink-0 bg-ok" title="Ready locally" />
+            </button>
 
             <button
               type="button"

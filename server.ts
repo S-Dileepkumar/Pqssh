@@ -35,7 +35,7 @@ import type {
   SignatureAlgorithm,
 } from './src/core/types.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT || process.env.PQSSH_DASHBOARD_PORT || 3000) || 3000;
 const COOKIE_NAME = 'pqssh_session';
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_FAILURES_PER_KEY = 5;
@@ -1584,7 +1584,87 @@ async function startServer() {
     }
   });
 
-  // ---- Shared Terminal Observer Endpoints ----
+  // ---- Shared Terminal & Local/WSL Shell Endpoints ----
+  app.get('/api/terminals/local/shells', requireAuth, (_req, res) => {
+    res.json(daemon.localShells.listCapabilities());
+  });
+
+  app.post('/api/terminals/local', requireAuth, (req: AuthenticatedRequest, res) => {
+    const shellId =
+      typeof req.body?.shellId === 'string' && req.body.shellId.trim()
+        ? req.body.shellId.trim()
+        : undefined;
+    const cwd =
+      typeof req.body?.cwd === 'string' && req.body.cwd.trim()
+        ? req.body.cwd.trim()
+        : undefined;
+    const cols = Number(req.body?.cols) || 100;
+    const rows = Number(req.body?.rows) || 30;
+    const allowObserverInput =
+      typeof req.body?.allowObserverInput === 'boolean'
+        ? req.body.allowObserverInput
+        : true;
+
+    try {
+      const { summary, shellInfo } = daemon.localShells.openLocalTerminal({
+        owner: req.user!.username,
+        shellId,
+        cwd,
+        cols,
+        rows,
+        allowObserverInput,
+      });
+      const hostKey = daemon.getHostKey(daemon.config.crypto.primary_signature);
+      daemon.store.appendAudit({
+        eventType: 'terminal_shared',
+        severity: 'info',
+        username: req.user!.username,
+        peer: 'dashboard-local',
+        details: {
+          terminal_id: shellInfo.terminalId,
+          shell_id: shellInfo.shellId,
+          is_wsl: shellInfo.isWsl,
+          cwd: shellInfo.cwd,
+          pid: shellInfo.pid,
+        },
+        logStdout: daemon.config.audit.log_to_stdout_json,
+      });
+      res.json({
+        terminalId: shellInfo.terminalId,
+        label: shellInfo.shellLabel,
+        shellId: shellInfo.shellId,
+        shellLabel: shellInfo.shellLabel,
+        pid: shellInfo.pid,
+        cwd: shellInfo.cwd,
+        isWsl: shellInfo.isWsl,
+        ptyMode: true,
+        allowObserverInput: summary.allowObserverInput,
+        hostFingerprint: hostKey.fingerprint,
+        suite: `${shellInfo.isWsl ? 'WSL Interactive PTY' : 'Local System PTY'} (${daemon.config.crypto.primary_signature})`,
+        scrollback: '',
+        observers: summary.observers,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to open local shell',
+      });
+    }
+  });
+
+  app.post('/api/terminals/local/:id/resize', requireAuth, (req, res) => {
+    const id = String(req.params.id);
+    const cols = Number(req.body?.cols) || 80;
+    const rows = Number(req.body?.rows) || 24;
+    const ok = daemon.localShells.resizeLocalTerminal(id, cols, rows);
+    res.json({ ok });
+  });
+
+  app.delete('/api/terminals/local/:id', requireAuth, (req, res) => {
+    const id = String(req.params.id);
+    const closed = daemon.localShells.closeLocalTerminal(id);
+    res.json({ closed });
+  });
+
   app.get('/api/terminals', requireAuth, (_req, res) => {
     res.json({ terminals: daemon.terminalHub.listRooms() });
   });

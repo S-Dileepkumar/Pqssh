@@ -51,7 +51,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "pqssh": "tsx bin/pqssh.ts",
-    "test": "tsx tests/pqssh.test.ts"
+    "test": "tsx tests/pqssh.test.ts",
+    "verify:parallel": "tsx scripts/verify-e2e-parallel.ts"
   },
   "bin": {
     "pqssh": "./bin/pqssh.ts"

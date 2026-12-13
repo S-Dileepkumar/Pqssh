@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sun,
   Terminal,
+  TerminalSquare,
 } from 'lucide-react';
 import { usePqssh } from '../../lib/store.tsx';
 
@@ -31,6 +32,9 @@ export function CommandPalette() {
     setCommandPaletteOpen,
     devices,
     openDeviceTab,
+    openLocalTerminalTab,
+    localEnv,
+    localShells,
     openConnectDialog,
     setAddDeviceOpen,
     openQrPairingModal,
@@ -60,6 +64,16 @@ export function CommandPalette() {
 
   const actions = useMemo<CommandAction[]>(() => {
     const list: CommandAction[] = [
+      {
+        id: 'open-local-shell',
+        group: 'Terminal',
+        label: localEnv?.isWsl
+          ? `Open WSL Terminal (${localEnv.wslDistro || 'Linux'})`
+          : 'Open Local System Terminal',
+        hint: localShells[0]?.command || 'PTY shell',
+        icon: <TerminalSquare className="w-4 h-4" />,
+        run: () => void openLocalTerminalTab(),
+      },
       {
         id: 'new-tab',
         group: 'Terminal',
@@ -207,6 +221,9 @@ export function CommandPalette() {
     tabs,
     activeTabId,
     resolvedTheme,
+    localEnv,
+    localShells,
+    openLocalTerminalTab,
     openConnectDialog,
     setAddDeviceOpen,
     openQrPairingModal,

@@ -136,6 +136,8 @@ export function TerminalPane({
     updatePrefs,
     updatePane,
     reconnectPane,
+    sendLocalTerminalInput,
+    resizeLocalTerminal,
     lastTerminalEvent,
     pushToast,
   } = usePqssh();
@@ -158,11 +160,19 @@ export function TerminalPane({
   copyOnSelectRef.current = prefs.copyOnSelect;
   const onDimensionsRef = useRef(onDimensions);
   onDimensionsRef.current = onDimensions;
+  const sendLocalInputRef = useRef(sendLocalTerminalInput);
+  sendLocalInputRef.current = sendLocalTerminalInput;
+  const resizeLocalRef = useRef(resizeLocalTerminal);
+  resizeLocalRef.current = resizeLocalTerminal;
   const lastDimsRef = useRef<{ cols: number; rows: number } | null>(null);
   const reportDims = useCallback((cols: number, rows: number) => {
     if (lastDimsRef.current?.cols === cols && lastDimsRef.current?.rows === rows) return;
     lastDimsRef.current = { cols, rows };
     onDimensionsRef.current(cols, rows);
+    const cur = paneRef.current;
+    if (cur.ptyMode && cur.sharedRoomId) {
+      resizeLocalRef.current(cur.sharedRoomId, cols, rows);
+    }
   }, []);
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -330,6 +340,19 @@ export function TerminalPane({
     });
 
     const dataDispose = term.onData((data) => {
+      const cur = paneRef.current;
+      if (cur.ptyMode && cur.sharedRoomId && !cur.sharedAttachedPipeId) {
+        if (data.length > 1 && (data.includes('\n') || data.includes('\r'))) {
+          const lineCount = data.split(/\r\n|\r|\n/).filter(Boolean).length;
+          if (lineCount > 1) {
+            setPendingPasteText(data);
+            return;
+          }
+        }
+        sendLocalInputRef.current(cur.sharedRoomId, data);
+        return;
+      }
+
       if (busyRef.current) return;
 
       // Multi-line paste safety check
@@ -426,6 +449,12 @@ export function TerminalPane({
 
     paneBridges.set(pane.paneId, {
       sendText: (text, submit = false) => {
+        const cur = paneRef.current;
+        if (cur.ptyMode && cur.sharedRoomId && !cur.sharedAttachedPipeId) {
+          sendLocalInputRef.current(cur.sharedRoomId, submit ? `${text}\r` : text);
+          term.focus();
+          return;
+        }
         if (submit) {
           term.write(text);
           lineBufferRef.current = '';
@@ -437,6 +466,12 @@ export function TerminalPane({
         term.focus();
       },
       sendRawSequence: (seq) => {
+        const cur = paneRef.current;
+        if (cur.ptyMode && cur.sharedRoomId && !cur.sharedAttachedPipeId) {
+          sendLocalInputRef.current(cur.sharedRoomId, seq);
+          term.focus();
+          return;
+        }
         if (seq === '\u0003') {
           lineBufferRef.current = '';
           term.write('^C');
@@ -451,7 +486,7 @@ export function TerminalPane({
       },
       clear: () => {
         term.clear();
-        writePrompt(term);
+        if (!paneRef.current.ptyMode) writePrompt(term);
       },
       toggleSearch: () => {
         setSearchOpen((v) => !v);
@@ -516,6 +551,23 @@ export function TerminalPane({
     if (lastBannerSessionRef.current === bannerKey) return;
     lastBannerSessionRef.current = bannerKey;
 
+    if (pane.ptyMode && pane.sharedRoomId) {
+      term.writeln(
+        `\r\n\x1b[32m[connected]\x1b[0m Interactive local shell active: \x1b[1m${pane.deviceName}\x1b[0m`
+      );
+      if (lastDimsRef.current) {
+        resizeLocalRef.current(
+          pane.sharedRoomId,
+          lastDimsRef.current.cols,
+          lastDimsRef.current.rows
+        );
+      }
+      if (pane.initialScrollback) {
+        term.write(pane.initialScrollback);
+      }
+      return;
+    }
+
     term.writeln(
       `\r\n\x1b[32m[connected]\x1b[0m Quantum-safe channel ready to \x1b[1m${pane.deviceName}\x1b[0m (${pane.handshakeMs} ms)`
     );
@@ -528,7 +580,7 @@ export function TerminalPane({
     }
     term.writeln('\x1b[90mType a command (e.g. pqssh-info, whoami, uname -a) or pick a quick action below.\x1b[0m');
     writePrompt(term);
-  }, [pane.status, pane.sessionId, pane.sharedRoomId, pane.paneId, pane.deviceName, pane.handshakeMs, pane.suite, pane.hostFingerprint, pane.initialScrollback, writePrompt]);
+  }, [pane.status, pane.sessionId, pane.sharedRoomId, pane.paneId, pane.deviceName, pane.handshakeMs, pane.suite, pane.hostFingerprint, pane.initialScrollback, pane.ptyMode, writePrompt]);
 
   // Stream live shared room output & updates into terminal
   useEffect(() => {
@@ -543,8 +595,8 @@ export function TerminalPane({
       !cur.sharedAttachedPipeId &&
       lastTerminalEvent.event?.terminalId === cur.sharedRoomId
     ) {
-      const chunk = String(lastTerminalEvent.event.data ?? '').replace(/\r?\n/g, '\r\n');
-      term?.write(chunk);
+      const raw = String(lastTerminalEvent.event.data ?? '');
+      term?.write(cur.ptyMode ? raw : raw.replace(/\r?\n/g, '\r\n'));
     } else if (
       lastTerminalEvent.kind === 'pipe:term_out' &&
       cur.sharedAttachedPipeId &&
@@ -642,9 +694,15 @@ export function TerminalPane({
 
   const handleConfirmPaste = () => {
     if (!pendingPasteText || !termRef.current) return;
-    const lines = pendingPasteText.split(/\r\n|\r|\n/);
+    const cur = paneRef.current;
     const cleanText = pendingPasteText;
     setPendingPasteText(null);
+    if (cur.ptyMode && cur.sharedRoomId && !cur.sharedAttachedPipeId) {
+      sendLocalInputRef.current(cur.sharedRoomId, cleanText.replace(/\r?\n/g, '\r'));
+      termRef.current.focus();
+      return;
+    }
+    const lines = cleanText.split(/\r\n|\r|\n/);
     if (lines.length <= 1) {
       lineBufferRef.current += cleanText;
       termRef.current.write(cleanText);
@@ -773,7 +831,7 @@ export function TerminalPane({
             size="sm"
             onClick={() => {
               termRef.current?.clear();
-              if (termRef.current) writePrompt(termRef.current);
+              if (termRef.current && !paneRef.current.ptyMode) writePrompt(termRef.current);
             }}
             className="bg-surface/80 backdrop-blur-xs border border-border"
           >

@@ -11,6 +11,7 @@ import {
   Rows2,
   Share2,
   Sparkles,
+  TerminalSquare,
   X,
 } from 'lucide-react';
 import { usePqssh } from '../../lib/store.tsx';
@@ -27,6 +28,8 @@ export function TabStrip() {
     reorderTabs,
     splitActiveTab,
     openConnectDialog,
+    openLocalTerminalTab,
+    localEnv,
     prefs,
     updatePrefs,
   } = usePqssh();
@@ -149,6 +152,18 @@ export function TabStrip() {
           onClick={() => openConnectDialog()}
         >
           <Plus className="w-4 h-4" />
+        </IconButton>
+
+        <IconButton
+          label={
+            localEnv?.isWsl
+              ? `Open WSL Terminal (${localEnv.wslDistro || 'Linux'})`
+              : 'Open Local System Terminal'
+          }
+          size="sm"
+          onClick={() => void openLocalTerminalTab()}
+        >
+          <TerminalSquare className="w-4 h-4" />
         </IconButton>
       </div>
 

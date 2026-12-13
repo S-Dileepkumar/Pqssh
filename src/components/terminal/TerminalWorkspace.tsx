@@ -9,6 +9,7 @@ import {
   Smartphone,
   Star,
   Terminal,
+  TerminalSquare,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -27,6 +28,9 @@ export function TerminalWorkspace() {
     activeTabId,
     setActiveTabId,
     openDeviceTab,
+    openLocalTerminalTab,
+    localEnv,
+    localShells,
     openConnectDialog,
     setAddDeviceOpen,
     setActivePane,
@@ -143,7 +147,18 @@ export function TerminalWorkspace() {
           )}
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <Button variant="primary" onClick={() => openConnectDialog()}>
+            <Button
+              variant="primary"
+              onClick={() => void openLocalTerminalTab()}
+            >
+              <TerminalSquare className="w-4 h-4" />
+              <span>
+                {localEnv?.isWsl
+                  ? `Open WSL Terminal${localEnv.wslDistro ? ` (${localEnv.wslDistro})` : ''}`
+                  : 'Open Local System Terminal'}
+              </span>
+            </Button>
+            <Button variant="secondary" onClick={() => openConnectDialog()}>
               <Terminal className="w-4 h-4" />
               <span>Custom Connection…</span>
             </Button>
@@ -152,6 +167,23 @@ export function TerminalWorkspace() {
               <span>Add your first device</span>
             </Button>
           </div>
+
+          {localShells.length > 1 && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 text-[11px]">
+              <span className="text-ink-muted">Shells detected:</span>
+              {localShells.map((sh) => (
+                <button
+                  key={sh.id}
+                  type="button"
+                  onClick={() => void openLocalTerminalTab(sh.id)}
+                  className="px-2 py-1 rounded-md bg-surface border border-border hover:border-accent text-ink-secondary hover:text-ink font-mono transition-colors cursor-pointer"
+                  title={sh.description}
+                >
+                  {sh.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );

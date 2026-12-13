@@ -20,6 +20,8 @@ import {
   getAuthToken,
   setAuthToken,
   type AuthStatusResponse,
+  type LocalEnvironmentInfo,
+  type LocalShellProfile,
   type PendingCommandApproval,
   type SharedTerminalChatEvent,
   type SharedTerminalObserverSummary,
@@ -100,6 +102,8 @@ export interface TerminalPaneModel {
   sharedAttachedPipeId?: string | null;
   sharedAllowInput?: boolean;
   sharedRole?: string;
+  ptyMode?: boolean;
+  localShellId?: string;
   initialScrollback?: string;
   observers: SharedTerminalObserverSummary[];
   chatHistory: SharedTerminalChatEvent[];
@@ -375,6 +379,11 @@ interface PqsshContextValue {
   tabs: TerminalTabModel[];
   activeTabId: string | null;
   setActiveTabId: (id: string) => void;
+  localEnv: LocalEnvironmentInfo | null;
+  localShells: LocalShellProfile[];
+  openLocalTerminalTab: (shellId?: string, cwd?: string) => Promise<string>;
+  sendLocalTerminalInput: (terminalId: string, data: string) => void;
+  resizeLocalTerminal: (terminalId: string, cols: number, rows: number) => void;
   openDeviceTab: (opts: {
     device: DeviceSavedMeta;
     preset?: ConnectionPreset;
@@ -453,6 +462,9 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   );
 
   const [wsConnected, setWsConnected] = useState(false);
+  const monitorWsRef = useRef<WebSocket | null>(null);
+  const [localEnv, setLocalEnv] = useState<LocalEnvironmentInfo | null>(null);
+  const [localShells, setLocalShells] = useState<LocalShellProfile[]>([]);
   const [liveAuditEvents, setLiveAuditEvents] = useState<AuditLogRecord[]>([]);
   const [lastTerminalEvent, setLastTerminalEvent] = useState<LiveMonitorEvent | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -592,6 +604,14 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     void refreshKnownHosts();
 
     api
+      .getLocalShells()
+      .then((res) => {
+        setLocalEnv(res.environment);
+        setLocalShells(res.shells);
+      })
+      .catch(() => undefined);
+
+    api
       .getTerminals()
       .then((res) => {
         const pendingItems: NotificationItem[] = [];
@@ -631,8 +651,10 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     const connectWs = () => {
       if (closed) return;
       ws = new WebSocket(wsUrl);
+      monitorWsRef.current = ws;
       ws.onopen = () => setWsConnected(true);
       ws.onclose = () => {
+        if (monitorWsRef.current === ws) monitorWsRef.current = null;
         setWsConnected(false);
         if (!closed) {
           reconnectTimer = window.setTimeout(connectWs, 3000);
@@ -748,6 +770,7 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       window.clearInterval(ticker);
       window.clearInterval(natPoller);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (monitorWsRef.current === ws) monitorWsRef.current = null;
       ws?.close();
     };
   }, [authState?.authenticated, refreshSessions, refreshNatStatus, refreshKnownHosts]);
@@ -927,6 +950,30 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   const connectPaneInternal = useCallback(
     async (pane: TerminalPaneModel): Promise<boolean> => {
       try {
+        if (pane.ptyMode) {
+          const spawned = await api.openLocalTerminal({
+            shellId: pane.localShellId,
+            cols: 100,
+            rows: 30,
+          });
+          updatePane(pane.paneId, (p) => ({
+            ...p,
+            status: 'connected',
+            errorText: undefined,
+            deviceName: spawned.shellLabel,
+            sharedRoomId: spawned.terminalId,
+            sharedAttachedPipeId: null,
+            sharedAllowInput: spawned.allowObserverInput,
+            sharedRole: 'owner',
+            hostFingerprint: spawned.hostFingerprint,
+            suite: spawned.suite,
+            initialScrollback: spawned.scrollback,
+            observers: spawned.observers,
+          }));
+          void refreshSessions();
+          return true;
+        }
+
         if (pane.sharedRoomId && !pane.sessionId) {
           // Join an existing shared console directly
           const snap = await api.getTerminalSnapshot(pane.sharedRoomId);
@@ -936,11 +983,14 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
             errorText: undefined,
             sharedRoomId: snap.terminal.id,
             sharedAllowInput: p.sharedAllowInput ?? snap.terminal.allowObserverInput,
+            ptyMode: Boolean(snap.terminal.ptyMode),
             initialScrollback: snap.terminal.scrollback,
             observers: snap.terminal.observers,
             chatHistory: snap.terminal.chatHistory ?? [],
             pendingApprovals: snap.terminal.pendingApprovals ?? [],
-            suite: 'ML-KEM-768 + ML-DSA-65 (Live Shared Console)',
+            suite: snap.terminal.ptyMode
+              ? 'Local / WSL Interactive PTY'
+              : 'ML-KEM-768 + ML-DSA-65 (Live Shared Console)',
           }));
           return true;
         }
@@ -992,6 +1042,121 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [updatePane, refreshSessions, refreshNatStatus]
+  );
+
+  const sendLocalTerminalInput = useCallback((terminalId: string, data: string) => {
+    const ws = monitorWsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'terminal:input', terminalId, data }));
+    } else {
+      void api.sendTerminalInput(terminalId, data).catch(() => undefined);
+    }
+  }, []);
+
+  const resizeLocalTerminal = useCallback((terminalId: string, cols: number, rows: number) => {
+    const ws = monitorWsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'terminal:resize', terminalId, cols, rows }));
+    } else {
+      void api.resizeLocalTerminal(terminalId, cols, rows).catch(() => undefined);
+    }
+  }, []);
+
+  const openLocalTerminalTab = useCallback(
+    async (shellId?: string, cwd?: string) => {
+      const profile =
+        (shellId ? localShells.find((s) => s.id === shellId) : undefined) ?? localShells[0];
+      const label =
+        profile?.label ??
+        (localEnv?.isWsl
+          ? `WSL Terminal (${localEnv.wslDistro || 'Linux'})`
+          : 'Local System Terminal');
+      const tabId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const paneId = `pane_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const pane: TerminalPaneModel = {
+        paneId,
+        deviceId: 'local-shell',
+        deviceName: label,
+        mode: 'ws',
+        preset: 'fastest',
+        sigAlg: 'ml-dsa-65',
+        cipherAlg: 'chacha20-poly1305',
+        noHybrid: false,
+        obfuscation: {
+          enabled: false,
+          constantPacketBytes: 512,
+          chaffIntervalMs: 0,
+          timingJitterMs: 0,
+        },
+        sessionId: null,
+        suite: profile?.isWsl ? 'WSL Interactive PTY' : 'Local System PTY',
+        hostFingerprint: '',
+        userFingerprint: '',
+        handshakeMs: 0,
+        rekeyEpoch: 0,
+        status: 'connecting',
+        ptyMode: true,
+        localShellId: shellId ?? profile?.id,
+        sharedAllowInput: true,
+        sharedRole: 'owner',
+        observers: [],
+        chatHistory: [],
+        pendingApprovals: [],
+        notes: '',
+        recordingActive: false,
+      };
+
+      const tab: TerminalTabModel = {
+        id: tabId,
+        title: profile?.isWsl ? 'WSL Terminal' : 'Local Terminal',
+        splitDirection: 'none',
+        panes: [pane],
+        activePaneId: paneId,
+      };
+
+      setTabs((prev) => [...prev, tab]);
+      setActiveTabId(tabId);
+      navigate('terminal');
+      updatePrefs({
+        onboardingCompleted: {
+          ...prefs.onboardingCompleted,
+          terminalOpened: true,
+        },
+      });
+
+      void (async () => {
+        try {
+          const spawned = await api.openLocalTerminal({
+            shellId: shellId ?? profile?.id,
+            cwd,
+            cols: 100,
+            rows: 30,
+          });
+          updatePane(paneId, (p) => ({
+            ...p,
+            status: 'connected',
+            deviceName: spawned.shellLabel,
+            sharedRoomId: spawned.terminalId,
+            sharedAttachedPipeId: null,
+            sharedAllowInput: spawned.allowObserverInput,
+            hostFingerprint: spawned.hostFingerprint,
+            suite: spawned.suite,
+            initialScrollback: spawned.scrollback,
+            observers: spawned.observers,
+          }));
+        } catch (err) {
+          updatePane(paneId, (p) => ({
+            ...p,
+            status: 'error',
+            errorText: err instanceof Error ? err.message : 'Failed to start local terminal',
+          }));
+        }
+      })();
+
+      return tabId;
+    },
+    [localShells, localEnv, navigate, updatePrefs, prefs.onboardingCompleted, updatePane]
   );
 
   const openDeviceTab = useCallback(
@@ -1098,6 +1263,9 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     const target = tabsRef.current.find((t) => t.id === tabId);
     if (target) {
       for (const pane of target.panes) {
+        if (pane.ptyMode && pane.sharedRoomId && !pane.sessionId) {
+          await api.closeLocalTerminal(pane.sharedRoomId).catch(() => undefined);
+        }
         if (pane.sessionId) {
           await api.closePipe(pane.sessionId).catch(() => undefined);
         }
@@ -1178,6 +1346,9 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   const closeSplitPane = useCallback((tabId: string, paneId: string) => {
     const tab = tabsRef.current.find((t) => t.id === tabId);
     const pane = tab?.panes.find((p) => p.paneId === paneId);
+    if (pane?.ptyMode && pane.sharedRoomId && !pane.sessionId) {
+      void api.closeLocalTerminal(pane.sharedRoomId).catch(() => undefined);
+    }
     if (pane?.sessionId) {
       void api.closePipe(pane.sessionId).catch(() => undefined);
     }
@@ -1284,6 +1455,12 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
 
   const stopSharingPane = useCallback(
     (paneId: string) => {
+      const tab = tabsRef.current.find((t) => t.panes.some((p) => p.paneId === paneId));
+      const pane = tab?.panes.find((p) => p.paneId === paneId);
+      if (pane?.ptyMode) {
+        pushToast('info', 'Local shell stays active; close the tab when you want to exit the shell.');
+        return;
+      }
       updatePane(paneId, (p) => ({
         ...p,
         sharedRoomId: undefined,
@@ -1443,6 +1620,11 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       tabs,
       activeTabId,
       setActiveTabId,
+      localEnv,
+      localShells,
+      openLocalTerminalTab,
+      sendLocalTerminalInput,
+      resizeLocalTerminal,
       openDeviceTab,
       closeTab,
       renameTab,
@@ -1507,6 +1689,11 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       notifications,
       tabs,
       activeTabId,
+      localEnv,
+      localShells,
+      openLocalTerminalTab,
+      sendLocalTerminalInput,
+      resizeLocalTerminal,
       openDeviceTab,
       closeTab,
       renameTab,

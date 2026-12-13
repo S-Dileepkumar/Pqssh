@@ -1160,6 +1160,7 @@ export function attachServerProtocol(params: {
                 label: sub.label,
                 allowObserverInput: sub.allowObserverInput,
                 role: sub.role,
+                ptyMode: sub.ptyMode,
                 scrollback: sub.scrollback,
                 observers: sub.observers,
                 chatHistory: sub.chatHistory,
@@ -1400,6 +1401,7 @@ export interface PqsshClientSession {
     label: string;
     allowObserverInput: boolean;
     role: TerminalRole;
+    ptyMode?: boolean;
     scrollback: string;
     observers: SharedTerminalRoomSummary['observers'];
     chatHistory: SharedTerminalChatEvent[];
@@ -2008,6 +2010,7 @@ export async function connectPqsshClient(
                   label: String(res.label ?? ''),
                   allowObserverInput: Boolean(res.allowObserverInput),
                   role: (res.role as TerminalRole) ?? 'observer',
+                  ptyMode: Boolean(res.ptyMode),
                   scrollback: String(res.scrollback ?? ''),
                   observers: (res.observers as SharedTerminalRoomSummary['observers']) ?? [],
                   chatHistory: (res.chatHistory as SharedTerminalChatEvent[]) ?? [],

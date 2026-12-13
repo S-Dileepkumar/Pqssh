@@ -1,0 +1,147 @@
+name: Parallel Two-System E2E & Capture
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      run_installer_lifecycle:
+        description: "Also run full install.sh / uninstall.sh lifecycle verification"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  parallel-two-system-e2e:
+    name: Parallel Two-System E2E + PTY + Capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build production dashboard bundle
+        run: npm run build
+
+      - name: Run parallel two-system E2E suite & capture artifacts
+        env:
+          PQSSH_E2E_REPORT_DIR: artifacts/e2e-report
+        run: npm run verify:parallel
+
+      - name: Publish E2E report to GitHub Step Summary
+        if: always()
+        run: |
+          if [[ -f artifacts/e2e-report/summary.md ]]; then
+            cat artifacts/e2e-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## pqssh Parallel E2E Report Missing" >> "$GITHUB_STEP_SUMMARY"
+            echo "The parallel verification harness exited before generating \`summary.md\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload captured parallel E2E logs, audit chains, and cast recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pqssh-parallel-e2e-report
+          path: artifacts/e2e-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+  installer-and-lifecycle:
+    name: Automated Installer & Uninstall Lifecycle
+    if: github.event_name != 'workflow_dispatch' || inputs.run_installer_lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify prerequisite checker (requirement.sh --check)
+        run: bash requirement.sh --check
+
+      - name: Run full non-interactive install.sh
+        run: |
+          chmod +x requirement.sh install.sh uninstall.sh
+          ./install.sh \
+            --full \
+            --prefix="$RUNNER_TEMP/pqssh-bin" \
+            --dir="$RUNNER_TEMP/pqssh-root" \
+            --yes \
+            --no-path
+
+      - name: Smoke-test installed pqssh & pqssh-server binaries
+        run: |
+          export PATH="$RUNNER_TEMP/pqssh-bin:$PATH"
+          command -v pqssh
+          command -v pqssh-server
+          pqssh --version
+          pqssh selftest
+          pqssh keygen --alg ml-dsa-65 --out "$RUNNER_TEMP/ci-user.pqkey.json"
+          test -s "$RUNNER_TEMP/ci-user.pqkey.json"
+          pqssh status || true
+
+      - name: Verify clean purge uninstall.sh
+        run: |
+          ./uninstall.sh \
+            --prefix="$RUNNER_TEMP/pqssh-bin" \
+            --dir="$RUNNER_TEMP/pqssh-root" \
+            --purge \
+            --yes
+          test ! -e "$RUNNER_TEMP/pqssh-bin/pqssh"
+          test ! -e "$RUNNER_TEMP/pqssh-bin/pqssh-server"
+          test ! -d "$RUNNER_TEMP/pqssh-root"
+
+  release-tarball-dry-run:
+    name: Release Tarball & Checksum Dry-Run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build release tarballs & checksums
+        run: npm run build:release
+
+      - name: Verify SHA256 and SHA384 checksums + manifest JSON
+        run: |
+          node -e 'JSON.parse(require("fs").readFileSync("release/manifest.json", "utf8"))'
+          cd release
+          sha256sum -c SHA256SUMS
+          sha384sum -c SHA384SUMS
+
+      - name: Upload release manifest & checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: pqssh-release-checksums
+          path: |
+            release/manifest.json
+            release/SHA256SUMS
+            release/SHA384SUMS
+          retention-days: 7
