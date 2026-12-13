@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import zlib from 'node:zlib';
+import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { verifyPqcCertificate } from './src/core/certs.ts';
 import {
@@ -117,115 +117,11 @@ function clearSessionCookie(req: Request, res: Response): void {
 }
 
 const execFileAsync = promisify(execFile);
-const COMPRESSIBLE_CT_RE =
-  /^(text\/|application\/(json|javascript|xml|x-shellscript|x-asciicast)|image\/svg\+xml)/i;
 
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
-  app.use((req, res, next) => {
-    if (req.method === 'HEAD') return next();
-    const acceptEnc = String(req.headers['accept-encoding'] || '');
-    if (!/\bgzip\b/i.test(acceptEnc)) return next();
-
-    const origWrite = res.write.bind(res);
-    const origEnd = res.end.bind(res);
-    let gzipStream: zlib.Gzip | null = null;
-    let decided = false;
-    let passThrough = false;
-
-    res.write = ((chunk: unknown, encoding?: unknown, cb?: unknown) => {
-      if (!decided) {
-        decided = true;
-        const ct = String(res.getHeader('Content-Type') || '');
-        const clHeader = res.getHeader('Content-Length');
-        const knownLen = clHeader !== undefined ? Number(clHeader) : NaN;
-        if (
-          res.statusCode === 204 ||
-          res.statusCode === 304 ||
-          res.getHeader('Content-Encoding') ||
-          !COMPRESSIBLE_CT_RE.test(ct) ||
-          (Number.isFinite(knownLen) && knownLen < 1024)
-        ) {
-          passThrough = true;
-        } else {
-          res.removeHeader('Content-Length');
-          res.setHeader('Content-Encoding', 'gzip');
-          const vary = String(res.getHeader('Vary') || '');
-          if (!/\baccept-encoding\b/i.test(vary)) {
-            res.setHeader('Vary', vary ? `${vary}, Accept-Encoding` : 'Accept-Encoding');
-          }
-          gzipStream = zlib.createGzip({ level: 6 });
-          gzipStream.on('data', (d) => origWrite(d));
-          gzipStream.on('end', () => origEnd());
-        }
-      }
-      if (passThrough || !gzipStream) {
-        return origWrite(chunk as never, encoding as never, cb as never);
-      }
-      return gzipStream.write(chunk as never, encoding as never, cb as never);
-    }) as typeof res.write;
-
-    res.end = ((chunk?: unknown, encoding?: unknown, cb?: unknown) => {
-      if (typeof chunk === 'function') {
-        cb = chunk;
-        chunk = undefined;
-        encoding = undefined;
-      } else if (typeof encoding === 'function') {
-        cb = encoding;
-        encoding = undefined;
-      }
-
-      if (gzipStream) {
-        if (chunk !== undefined) {
-          gzipStream.end(chunk as never, encoding as never, cb as never);
-        } else {
-          gzipStream.end(cb as never);
-        }
-        return res;
-      }
-
-      if (!decided) {
-        decided = true;
-        const buf =
-          chunk === undefined
-            ? null
-            : Buffer.isBuffer(chunk)
-              ? chunk
-              : Buffer.from(String(chunk), (encoding as BufferEncoding) || 'utf8');
-        const ct = String(res.getHeader('Content-Type') || '');
-        if (
-          buf &&
-          buf.length >= 1024 &&
-          res.statusCode !== 204 &&
-          res.statusCode !== 304 &&
-          !res.getHeader('Content-Encoding') &&
-          COMPRESSIBLE_CT_RE.test(ct)
-        ) {
-          res.removeHeader('Content-Length');
-          res.setHeader('Content-Encoding', 'gzip');
-          const vary = String(res.getHeader('Vary') || '');
-          if (!/\baccept-encoding\b/i.test(vary)) {
-            res.setHeader('Vary', vary ? `${vary}, Accept-Encoding` : 'Accept-Encoding');
-          }
-          zlib.gzip(buf, { level: 6 }, (err, compressed) => {
-            if (res.writableEnded) return;
-            if (err) {
-              origEnd(buf, typeof cb === 'function' ? (cb as () => void) : undefined);
-              return;
-            }
-            res.setHeader('Content-Length', String(compressed.length));
-            origEnd(compressed, typeof cb === 'function' ? (cb as () => void) : undefined);
-          });
-          return res;
-        }
-      }
-
-      return origEnd(chunk as never, encoding as never, cb as never);
-    }) as typeof res.end;
-
-    next();
-  });
+  app.use(compression({ threshold: 1024 }));
   app.use(express.json({ limit: '1mb' }));
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1938,7 +1834,11 @@ async function startServer() {
         },
       })
     );
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/assets/') || req.path.startsWith('/api/')) {
+        res.status(404).end();
+        return;
+      }
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
