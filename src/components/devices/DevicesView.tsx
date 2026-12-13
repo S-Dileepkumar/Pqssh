@@ -5,6 +5,7 @@ import {
   LayoutGrid,
   List,
   Plus,
+  QrCode,
   Radar,
   Search,
 } from 'lucide-react';
@@ -13,7 +14,7 @@ import { Button, EmptyState, IconButton, Tabs } from '../ui/index.tsx';
 import { DeviceGrid } from './DeviceGrid.tsx';
 
 export function DevicesView() {
-  const { devices, setAddDeviceOpen, setHealthModalOpen } = usePqssh();
+  const { devices, setAddDeviceOpen, setHealthModalOpen, openQrPairingModal } = usePqssh();
   const [filter, setFilter] = useState<'all' | 'online' | 'trusted'>('all');
   const [search, setSearch] = useState('');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
@@ -48,6 +49,10 @@ export function DevicesView() {
           <Button variant="secondary" onClick={() => setHealthModalOpen(true)}>
             <Radar className="w-3.5 h-3.5" />
             <span>Network Health</span>
+          </Button>
+          <Button variant="secondary" onClick={() => openQrPairingModal()}>
+            <QrCode className="w-3.5 h-3.5" />
+            <span>QR Pair</span>
           </Button>
           <Button variant="primary" onClick={() => setAddDeviceOpen(true)}>
             <Plus className="w-3.5 h-3.5" />

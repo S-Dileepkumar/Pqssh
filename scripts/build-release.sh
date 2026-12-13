@@ -23,13 +23,13 @@ CLI_ARCHIVE="pqssh-v${VERSION}-cli.tar.gz"
 tar -czf "${OUT_DIR}/${FULL_ARCHIVE}" \
   --transform "s,^,pqssh-${VERSION}/," \
   bin src/core agent config deploy docs gateway scripts dist \
-  server.ts package.json tsconfig.json \
+  server.ts package.json tsconfig.json requirement.sh install.sh uninstall.sh \
   README.md HOW_TO_USE.md SECURITY.md THREAT-MODEL.md ARCHITECTURE.md LICENSE
 
 tar -czf "${OUT_DIR}/${CLI_ARCHIVE}" \
   --transform "s,^,pqssh-cli-${VERSION}/," \
   bin src/core agent config deploy docs gateway scripts \
-  package.json tsconfig.json \
+  package.json tsconfig.json requirement.sh install.sh uninstall.sh \
   README.md HOW_TO_USE.md SECURITY.md THREAT-MODEL.md ARCHITECTURE.md LICENSE
 
 if [[ -n "$RELEASE_BASE_URL" ]]; then

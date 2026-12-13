@@ -16,11 +16,11 @@ npm run build:release
 ```
 
 `npm run build:release` produces signed/checksummed release files under `release/`:
-- `pqssh-v<version>-linux-x86_64-node22.tar.gz` — full daemon + built web dashboard + CLI
-- `pqssh-v<version>-cli.tar.gz` — lightweight CLI / agent bundle
-- `pqssh-install.sh` — interactive/automated Linux installer
+- `pqssh-v<version>-linux-x86_64-node22.tar.gz` — full daemon + built web dashboard + CLI + `requirement.sh` / `install.sh` / `uninstall.sh`
+- `pqssh-v<version>-cli.tar.gz` — lightweight CLI / agent bundle + `requirement.sh` / `install.sh` / `uninstall.sh`
+- `pqssh-install.sh` — interactive/automated Linux installer (auto-provisions Node 22+ when missing)
 - `pqssh-mobile-agent.py` — standalone Python Termux/mobile agent
-- `SHA256SUMS` & `SHA384SUMS`
+- `SHA256SUMS`, `SHA384SUMS`, & `manifest.json`
 
 ---
 

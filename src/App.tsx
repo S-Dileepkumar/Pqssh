@@ -45,6 +45,11 @@ const ConnectionHealth = lazy(() =>
     default: m.ConnectionHealth,
   }))
 );
+const QrPairingModal = lazy(() =>
+  import('./components/devices/QrPairingModal.tsx').then((m) => ({
+    default: m.QrPairingModal,
+  }))
+);
 
 function ViewFallback() {
   return (
@@ -66,6 +71,7 @@ function PqsshAppRoot() {
     connectDialogOpen,
     addDeviceOpen,
     healthModalOpen,
+    qrPairingOpen,
   } = usePqssh();
 
   if (!authState) {
@@ -109,6 +115,7 @@ function PqsshAppRoot() {
         {connectDialogOpen && <ConnectDialog />}
         {addDeviceOpen && <AddDeviceWizard />}
         {healthModalOpen && <ConnectionHealth />}
+        {qrPairingOpen && <QrPairingModal />}
       </Suspense>
       <ToastViewport toasts={toasts} onDismiss={dismissToast} />
     </>

@@ -14,19 +14,70 @@ if [[ "$(uname -s)" != "Linux" ]]; then
   exit 1
 fi
 
-for cmd in tar node npm; do
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    echo "Error: '$cmd' is required but not installed." >&2
-    if [[ "$cmd" == "node" || "$cmd" == "npm" ]]; then
-      echo "Install Node.js >= ${MIN_NODE_MAJOR}.x (e.g. via https://nodejs.org or your distro package manager) and re-run." >&2
-    fi
-    exit 1
-  fi
-done
+SUDO=""
+if [[ "${EUID:-$(id -u)}" -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
+  SUDO="sudo"
+fi
 
-NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
-if [[ "$NODE_MAJOR" -lt "$MIN_NODE_MAJOR" ]]; then
-  echo "Error: Node.js v${MIN_NODE_MAJOR}+ is required (detected v$(node -v))." >&2
+# Auto-load nvm if present
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+if [[ -s "${NVM_DIR}/nvm.sh" ]]; then
+  # shellcheck disable=SC1091
+  . "${NVM_DIR}/nvm.sh"
+fi
+
+node_major() {
+  if ! command -v node >/dev/null 2>&1; then
+    echo 0
+    return
+  fi
+  node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0
+}
+
+# Auto-install curl/tar/ca-certificates when missing
+if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
+  if [[ -n "$SUDO" || "${EUID:-$(id -u)}" -eq 0 ]]; then
+    echo "Installing missing curl / tar prerequisites..."
+    if command -v apt-get >/dev/null 2>&1; then
+      $SUDO apt-get update -qq && DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq ca-certificates curl tar gzip
+    elif command -v dnf >/dev/null 2>&1; then
+      $SUDO dnf install -y -q ca-certificates curl tar gzip
+    elif command -v pacman >/dev/null 2>&1; then
+      $SUDO pacman -Sy --noconfirm --needed ca-certificates curl tar gzip
+    elif command -v apk >/dev/null 2>&1; then
+      $SUDO apk add --no-cache ca-certificates curl tar gzip bash
+    fi
+  fi
+fi
+
+# Auto-install Node.js >= 22 if absent or outdated (system repo or non-root nvm fallback)
+if [[ "$(node_major)" -lt "$MIN_NODE_MAJOR" ]] || ! command -v npm >/dev/null 2>&1; then
+  echo "Provisioning Node.js >= ${MIN_NODE_MAJOR} automatically..."
+  if [[ -n "$SUDO" || "${EUID:-$(id -u)}" -eq 0 ]] && command -v apt-get >/dev/null 2>&1; then
+    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash -
+    DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq nodejs
+  elif [[ -n "$SUDO" || "${EUID:-$(id -u)}" -eq 0 ]] && command -v dnf >/dev/null 2>&1; then
+    curl -fsSL https://rpm.nodesource.com/setup_22.x | $SUDO -E bash -
+    $SUDO dnf install -y -q nodejs
+  elif [[ -n "$SUDO" || "${EUID:-$(id -u)}" -eq 0 ]] && command -v pacman >/dev/null 2>&1; then
+    $SUDO pacman -Sy --noconfirm --needed nodejs npm
+  elif [[ -n "$SUDO" || "${EUID:-$(id -u)}" -eq 0 ]] && command -v apk >/dev/null 2>&1; then
+    $SUDO apk add --no-cache nodejs npm
+  else
+    mkdir -p "$NVM_DIR"
+    if [[ ! -s "${NVM_DIR}/nvm.sh" ]]; then
+      curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | PROFILE=/dev/null bash
+    fi
+    # shellcheck disable=SC1091
+    . "${NVM_DIR}/nvm.sh"
+    nvm install 22
+    nvm alias default 22
+    nvm use 22
+  fi
+fi
+
+if [[ "$(node_major)" -lt "$MIN_NODE_MAJOR" ]] || ! command -v npm >/dev/null 2>&1; then
+  echo "Error: Could not provision Node.js v${MIN_NODE_MAJOR}+ automatically." >&2
   exit 1
 fi
 

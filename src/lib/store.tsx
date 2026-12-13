@@ -421,6 +421,10 @@ interface PqsshContextValue {
   setAddDeviceOpen: (open: boolean) => void;
   healthModalOpen: boolean;
   setHealthModalOpen: (open: boolean) => void;
+  qrPairingOpen: boolean;
+  setQrPairingOpen: (open: boolean) => void;
+  qrPairingDeviceId: string | null;
+  openQrPairingModal: (deviceId?: string) => void;
 }
 
 const PqsshContext = createContext<PqsshContextValue | null>(null);
@@ -467,6 +471,8 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
   const [connectPreselectDeviceId, setConnectPreselectDeviceId] = useState<string | null>(null);
   const [addDeviceOpen, setAddDeviceOpen] = useState(false);
   const [healthModalOpen, setHealthModalOpen] = useState(false);
+  const [qrPairingOpen, setQrPairingOpen] = useState(false);
+  const [qrPairingDeviceId, setQrPairingDeviceId] = useState<string | null>(null);
 
   const pushToast = useCallback((tone: ToastMessage['tone'], text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1344,6 +1350,11 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
     setConnectDialogOpen(true);
   }, []);
 
+  const openQrPairingModal = useCallback((deviceId?: string) => {
+    setQrPairingDeviceId(deviceId ?? null);
+    setQrPairingOpen(true);
+  }, []);
+
   // Global keyboard shortcuts
   useEffect(() => {
     if (!authState?.authenticated) return;
@@ -1462,6 +1473,10 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       setAddDeviceOpen,
       healthModalOpen,
       setHealthModalOpen,
+      qrPairingOpen,
+      setQrPairingOpen,
+      qrPairingDeviceId,
+      openQrPairingModal,
     }),
     [
       authState,
@@ -1517,6 +1532,9 @@ export function PqsshProvider({ children }: { children: React.ReactNode }) {
       openConnectDialog,
       addDeviceOpen,
       healthModalOpen,
+      qrPairingOpen,
+      qrPairingDeviceId,
+      openQrPairingModal,
     ]
   );
 

@@ -2,15 +2,34 @@
 
 `pqssh` is a post-quantum SSH CLI, daemon, blind ciphertext WebSocket/NAT relay gateway, live shared-terminal collaboration platform, and `xterm.js` web workspace built on standardized NIST Post-Quantum Cryptography (**FIPS 203 ML-KEM-768**, **FIPS 204 ML-DSA-65**, **FIPS 205 SLH-DSA**).
 
-> Looking for a step-by-step user guide? Read **[HOW_TO_USE.md](./HOW_TO_USE.md)**.
+> **Installation Guide:** [INSTALL.md](./INSTALL.md) · **User Guide:** [HOW_TO_USE.md](./HOW_TO_USE.md) · **Release Guide:** [RELEASING.md](./RELEASING.md)
 
 ---
 
 ## Quickstart
 
+### Zero-Pressure 1-Command Auto-Install (Linux / macOS / WSL / Termux)
+
 ```bash
-# 1. Install dependencies
-npm install
+# Automatically installs Node.js 22+ & system tools (via requirement.sh),
+# builds pqssh, configures local secrets/policy, runs PQC self-tests, and adds `pqssh` + `pqssh-server`:
+chmod +x requirement.sh install.sh uninstall.sh
+./install.sh
+
+# Or install and launch the dashboard + relay + PQC daemon immediately:
+./install.sh --start
+
+# Or install as a hardened systemd background service (Linux):
+sudo ./install.sh --service
+```
+
+Run `./requirement.sh --check` anytime to inspect prerequisites or `./uninstall.sh` to remove.
+
+### Manual Development Run
+
+```bash
+# 1. Check/install requirements & npm dependencies
+./requirement.sh && npm install
 
 # 2. Run power-on PQC known-answer self-tests (KAT)
 npm run pqssh -- selftest
@@ -54,8 +73,8 @@ The web dashboard is designed **terminal-first** under a strict Content Security
   - Live **Share Popover** + **Collaboration Drawer** (Two-Person Approvals, Live Chat, Scratchpad Notes, Signed `.cast` Recordings) and **Files Drawer** (`pqscp`).
 - **App Shell & Navigation (`src/components/AppShell.tsx`, `src/lib/store.tsx`):**
   - Collapsible/pinnable left icon rail (`Terminal`, `Devices`, `Sessions`, `Activity`, `Keys & Access`, `Settings`), mobile bottom bar + sheet, global Command Palette (`Ctrl/Cmd+K`), Keyboard Shortcuts overlay (`?`), Dark/Light/System theme persistence, and notifications popover.
-- **Devices & Network Health (`src/components/devices/`):**
-  - 3-step guided **Add Device Wizard** with platform commands, local QR pairing code, and live peer polling, plus interactive **Connection & Network Health** diagnostics (`STUN` / `UDP P2P` / `/pqssh-relay`).
+- **Devices, QR Pairing & Network Health (`src/components/devices/`):**
+  - 3-step guided **Add Device Wizard** with platform commands, local QR pairing code, and live peer polling; dedicated **QR Pair Generator Modal** (`Mobile Bootstrap`, `Hardware / Edge`, `Pairing URI`, fingerprint pinning, one-time tokens, temporary `ML-DSA-65` passes, `.png` / `.pairing.json` / `.cert.json` exports); and interactive **Connection & Network Health** diagnostics (`STUN` / `UDP P2P` / `/pqssh-relay`).
 - **Sessions, Activity, Keys & Settings (`src/components/*View.tsx`):**
   - Live session monitor + Session Details Drawer, SHA-384 hash-chain Activity Log inspector, segmented Keys & Access console (`My keys`, `Allowed users`, `Trusted servers`, `Temporary passes`), and tabbed Settings with TOTP QR enrollment, KAT self-tests, and `BenchmarksPanel`.
 

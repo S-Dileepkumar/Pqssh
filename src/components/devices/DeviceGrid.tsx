@@ -3,6 +3,7 @@ import {
   Laptop,
   Pencil,
   Play,
+  QrCode,
   Share2,
   ShieldCheck,
   Smartphone,
@@ -33,6 +34,7 @@ export function DeviceGrid({
     toggleFavoriteDevice,
     renameDevice,
     forgetDevice,
+    openQrPairingModal,
   } = usePqssh();
 
   const [renameTarget, setRenameTarget] = useState<DeviceViewModel | null>(null);
@@ -95,6 +97,13 @@ export function DeviceGrid({
                   </div>
 
                   <div className="flex items-center gap-0.5 shrink-0">
+                    <IconButton
+                      label="Generate QR pairing code"
+                      size="sm"
+                      onClick={() => openQrPairingModal(dev.id)}
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                    </IconButton>
                     <IconButton
                       label={dev.favorite ? 'Remove favorite' : 'Mark as favorite'}
                       size="sm"
@@ -218,6 +227,13 @@ export function DeviceGrid({
                 >
                   Connect
                 </Button>
+                <IconButton
+                  label="Generate QR pairing code"
+                  size="sm"
+                  onClick={() => openQrPairingModal(dev.id)}
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                </IconButton>
                 <IconButton
                   label="Rename device"
                   size="sm"

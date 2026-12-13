@@ -31,6 +31,9 @@
     "server.ts",
     "package.json",
     "tsconfig.json",
+    "requirement.sh",
+    "install.sh",
+    "uninstall.sh",
     "README.md",
     "HOW_TO_USE.md",
     "SECURITY.md",
@@ -41,6 +44,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
+    "setup": "bash install.sh",
     "build": "vite build",
     "build:release": "bash scripts/build-release.sh",
     "preview": "vite preview",

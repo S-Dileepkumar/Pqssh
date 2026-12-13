@@ -9,6 +9,7 @@ import {
   Download,
   Laptop,
   Loader2,
+  QrCode,
   Server,
   Smartphone,
   Terminal,
@@ -24,6 +25,7 @@ export function AddDeviceWizard() {
     setAddDeviceOpen,
     saveDeviceMeta,
     openDeviceTab,
+    openQrPairingModal,
     prefs,
     updatePrefs,
     refreshNatStatus,
@@ -316,6 +318,17 @@ export function AddDeviceWizard() {
                   <Download className="w-3.5 h-3.5" />
                   <span>Mobile .py</span>
                 </a>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setAddDeviceOpen(false);
+                    openQrPairingModal(cleanPeer);
+                  }}
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>Advanced QR &amp; pass</span>
+                </Button>
               </div>
             </div>
           </div>
