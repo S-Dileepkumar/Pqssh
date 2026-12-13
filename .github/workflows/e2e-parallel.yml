@@ -83,32 +83,32 @@ jobs:
           chmod +x requirement.sh install.sh uninstall.sh
           ./install.sh \
             --full \
-            --prefix="$RUNNER_TEMP/pqssh-bin" \
-            --dir="$RUNNER_TEMP/pqssh-root" \
+            --prefix="$RUNNER_TEMP/pqssh-prefix" \
             --yes \
             --no-path
 
       - name: Smoke-test installed pqssh & pqssh-server binaries
         run: |
-          export PATH="$RUNNER_TEMP/pqssh-bin:$PATH"
+          export PATH="$RUNNER_TEMP/pqssh-prefix/bin:$PATH"
           command -v pqssh
           command -v pqssh-server
           pqssh --version
           pqssh selftest
-          pqssh keygen --alg ml-dsa-65 --out "$RUNNER_TEMP/ci-user.pqkey.json"
-          test -s "$RUNNER_TEMP/ci-user.pqkey.json"
-          pqssh status || true
+          pqssh keygen --type ml-dsa-65 --passphrase "ci-ephemeral-passphrase"
+          ls "$RUNNER_TEMP/pqssh-prefix/var/pqssh/keys/"cli_mldsa65_*.pqkey.json
+          pqssh status
+          pqssh audit verify
 
       - name: Verify clean purge uninstall.sh
         run: |
           ./uninstall.sh \
-            --prefix="$RUNNER_TEMP/pqssh-bin" \
-            --dir="$RUNNER_TEMP/pqssh-root" \
-            --purge \
-            --yes
-          test ! -e "$RUNNER_TEMP/pqssh-bin/pqssh"
-          test ! -e "$RUNNER_TEMP/pqssh-bin/pqssh-server"
-          test ! -d "$RUNNER_TEMP/pqssh-root"
+            --prefix="$RUNNER_TEMP/pqssh-prefix" \
+            --purge
+          test ! -e "$RUNNER_TEMP/pqssh-prefix/bin/pqssh"
+          test ! -e "$RUNNER_TEMP/pqssh-prefix/bin/pqssh-server"
+          test ! -d "$RUNNER_TEMP/pqssh-prefix/share/pqssh"
+          test ! -d "$RUNNER_TEMP/pqssh-prefix/etc/pqssh"
+          test ! -d "$RUNNER_TEMP/pqssh-prefix/var/pqssh"
 
   release-tarball-dry-run:
     name: Release Tarball & Checksum Dry-Run
